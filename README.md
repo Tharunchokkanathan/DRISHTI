@@ -18,7 +18,7 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
 
 1. **Context-Aware Responder Assistant (`src/core/contextAssistant.ts` & `POST /api/assistant/ask`):**
    - Evaluates the responder's **active role** and **unit/vehicle clearance** (`Inflatable Rescue Boat ≤ 350 m³/s`, `4x4 High-Clearance Ambulance ≤ 135 m³/s`, `Heavy 10T Fire Tender ≤ 90 m³/s`) alongside live river discharge, cloud occlusion (`≥ 55%` triggers mandatory SAR radar), and Georef calibration (`MPE ≤ 10m`).
-   - Computes an operational verdict (`GO`, `CAUTION`, `REROUTE`), recommended staging corridor, sensor directive, and grounded rationale points, optionally synthesized via **Gemini (`gemini-4-hydrogen` with automatic `gemini-2.5-flash` fallback)**.
+   - Computes an operational verdict (`GO`, `CAUTION`, `REROUTE`), recommended staging corridor, sensor directive, and grounded rationale points, optionally synthesized via **Gemini Interactions API (`gemini-4-hydrogen` / `gemini-3.5-flash-lite`)**.
 2. **3D Pinhole Camera Photogrammetry (`src/core/georef.ts`):**
    - Converts normalized object bounding boxes `[ymin, xmin, ymax, xmax]` into pixel centers `(u, v)`, applies radial distortion correction (`k1`), rotates the optical ray through 3D gimbal Euler angles (`roll`, `pitch`, `yaw`), intersects the ground plane at UAV altitude (`AGL`), and projects metric ENU offsets to **WGS84 `(lat, lon)`** coordinates while verifying **Mean Positional Error (MPE) ≤ 10.0 metres**.
 3. **ISRO NavIC (IRNSS) NMEA Telemetry Modeling (`src/core/navic.ts`):**
@@ -37,7 +37,7 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
 [UAV Frame/Video + Optical/SAR/Hyperspectral + Open-Meteo + NavIC $GIGGA + User Context]
                                   │
                                   ▼
-   Agent 1: Perception & EO Interpreter  (@google/genai · gemini-4-hydrogen / gemini-2.5-flash)
+   Agent 1: Perception & EO Interpreter  (@google/genai · gemini-4-hydrogen / gemini-3.5-flash-lite)
                                   │
                                   ▼
    Agent 2: 3D Georeferencing Tool       (Pinhole Ray Projection · MPE <= 10m)
@@ -62,7 +62,7 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
 1. **Flat Local Ground Approximation:** 3D pinhole projection intersects a local horizontal ground plane at `altitudeAGL_m` rather than a full DEM terrain mesh (accurate within `< 2m` across flat coastal Chennai basins).
 2. **NavIC & Benchmark Scenarios:** Built-in Chennai flood corridors, GCPs, and `$GIGGA` NMEA sentences are explicitly labeled as **NavIC-modeled benchmark data** anchored to real Chennai coordinates and verified Dec 2015 Open-Meteo GloFAS/ERA5 hydrology.
 3. **Vehicle Discharge Gates:** Default flood wading thresholds (`90 m³/s` heavy truck, `135 m³/s` 4x4 ambulance, `350 m³/s` inflatable boat) model typical embankment submergence levels mapped to Adyar GloFAS gauge flow.
-4. **Resilient AI Fallback:** When `GEMINI_API_KEY` is configured on the server, `gemini-4-hydrogen` / `gemini-2.5-flash` handles multimodal perception, tactical Q&A, and commander briefs; if absent or unavailable, deterministic tool engines guarantee full operation.
+4. **Resilient AI Fallback:** When `GEMINI_API_KEY` is configured on the server, `gemini-4-hydrogen` / `gemini-3.5-flash-lite` handles multimodal perception, tactical Q&A, and commander briefs via the `@google/genai` Interactions API; if absent or unavailable, deterministic tool engines guarantee full operation.
 
 ---
 

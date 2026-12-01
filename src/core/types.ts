@@ -218,7 +218,7 @@ export interface MissionAnalysisResponse {
   missionId: string;
   scenarioId: string;
   timestampIso: string;
-  aiEngine: "gemini-4-hydrogen" | "gemini-2.5-flash" | "deterministic-fallback";
+  aiEngine: "gemini-4-hydrogen" | "gemini-3.5-flash-lite" | "deterministic-fallback";
   engineDetail?: string;
   telemetry: UavTelemetry;
   detections: GeoreferencedDetection[];
@@ -255,7 +255,7 @@ export interface AssistantContextInput {
 export interface AssistantRecommendation {
   personaLabel: string;
   vehicleLabel: string;
-  engineMode: "gemini-4-hydrogen" | "gemini-2.5-flash" | "context-rule-engine";
+  engineMode: "gemini-4-hydrogen" | "gemini-3.5-flash-lite" | "context-rule-engine";
   headline: string;
   verdictBadge: "GO" | "CAUTION" | "REROUTE";
   recommendedCorridor: string;
