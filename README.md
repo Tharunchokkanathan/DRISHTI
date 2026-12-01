@@ -52,7 +52,7 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
    Agent 5: Context Responder Commander  (Persona Verdict GO/CAUTION/REROUTE + GeoJSON / CSV / WebM)
 ```
 
-- **Modular Frontend (`src/client/`):** Zero inline styles, strict `oxlint` (`typescript + react + jsx-a11y + react-hooks`), React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`), composable hooks (`useMissionController.ts`, `useLiveUavFlight.ts`, `useHydrologyReplay.ts`), `ErrorBoundary`, and accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive views (`Mission`, `EO / SAR`, `Edge UAV`, `Georef 10m`, `Agents`).
+- **Modular Frontend (`src/client/`):** Zero inline styles, strict `oxlint` (`typescript + react + jsx-a11y + react-hooks`), React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`, `mapRenderers.ts`), real pixel-delta Edge CV frame triage (`src/core/edgeVision.ts` + live Gemini canvas frame scanner in `VideoEdgeLab.tsx`), composable hooks (`useMissionController.ts`, `useLiveUavFlight.ts`, `useHydrologyReplay.ts`), `NavicDecoderCard.tsx`, `ErrorBoundary`, and accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive views (`Mission`, `EO / SAR`, `Edge UAV`, `Georef 10m`, `Agents`).
 - **Hardened Backend (`src/server/` & `api/index.ts`):** Hono TypeScript API with shared deterministic mission pipeline (`src/core/missionBuilder.ts`) and Zod schema parser (`parseJsonBody`), deployed on **Vercel** (`getRequestListener`) and containerized for **Google Cloud Run** (`Dockerfile`, `PORT=8080`).
 
 ---
@@ -68,14 +68,14 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
 
 ## 5. Verification, Security & Local Run
 
-- **Tests & Linting (`vitest`, `oxlint`, `tsc`):** 32 unit, API, security, context-assistant, and UI accessibility tests across 9 suites plus strict TypeScript (`noUnusedLocals`, `noUnusedParameters`) and `oxlint`.
-- **Security:** `GEMINI_API_KEY` stored strictly in server env vars, 3 MB request cap (`HTTP 413`), per-IP rate limiting (`HTTP 429`), strict Zod schemas (`HTTP 400`), upload magic-byte verification, CSV formula neutralization, plus HSTS, CSP, `X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff` across both API and Vercel static responses.
+- **Tests, Coverage & Linting (`vitest`, `@vitest/coverage-v8`, `oxlint`, `tsc`):** 35 unit, API, security, Edge CV, context-assistant, and UI accessibility tests across 11 suites with V8 coverage reporting, strict TypeScript (`noUnusedLocals`, `noUnusedParameters`), and strict `oxlint` (`170` rules, zero warnings).
+- **Security & License:** MIT [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md) included; `GEMINI_API_KEY` stays strictly server-side, with 3 MB request cap (`HTTP 413`), per-IP rate limiting (`HTTP 429`), strict Zod schemas (`HTTP 400`), upload magic-byte verification, CSV formula neutralization, HSTS, CSP, `X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff`.
 
 ```bash
 npm install
 npm run typecheck
 npm run lint
-npm test
+npm run test:coverage
 npm run build
 npm run dev
 ```

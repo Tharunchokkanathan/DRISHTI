@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Play, Square, Upload } from "lucide-react";
+import { Download, Play, ScanEye, Square, Upload } from "lucide-react";
+import {
+  analyzeEdgeFramePixels,
+  type EdgeFrameAnalysis,
+} from "../../core/edgeVision.js";
 import type {
   EdgePipelineMetrics,
   GeoreferencedDetection,
@@ -32,6 +36,56 @@ export function VideoEdgeLab({
   const [mediaSource, setMediaSource] = useState<"sim" | "video" | "image">("sim");
   const [measuredFps, setMeasuredFps] = useState(edgeMetrics.fps);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const prevPixelsRef = useRef<Uint8ClampedArray | null>(null);
+  const [frameStats, setFrameStats] = useState<EdgeFrameAnalysis>({
+    pixelDeltaPct: 12.4,
+    shouldEscalateKeyframe: true,
+    waterCoveragePct: 38.2,
+    dominantHotspotNorm: null,
+    sampledPixels: 0,
+  });
+
+  useEffect(() => {
+    const sampleTimer = window.setInterval(() => {
+      const canvas = canvasRef.current;
+      if (!canvas || !isPlaying) return;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+
+      try {
+        const snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const analysis = analyzeEdgeFramePixels(
+          snapshot.data,
+          prevPixelsRef.current,
+          canvas.width,
+          canvas.height
+        );
+        prevPixelsRef.current = new Uint8ClampedArray(snapshot.data);
+        setFrameStats(analysis);
+      } catch {
+        setUploadNotice("Canvas frame sampling paused due to source read guard.");
+      }
+    }, 1500);
+
+    return () => window.clearInterval(sampleTimer);
+  }, [isPlaying]);
+
+  async function scanCurrentFrameWithGemini() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      const base64 = dataUrl.split(",")[1];
+      if (!base64) return;
+      setUploadNotice("Sending active UAV keyframe to Gemini Perception Agent...");
+      await onAnalyzeUploadedImage(base64, "image/jpeg");
+      setUploadNotice("Gemini Vision completed keyframe object & flood scan.");
+    } catch (err) {
+      setUploadNotice(
+        err instanceof Error ? err.message : "Unable to capture frame for Gemini scan."
+      );
+    }
+  }
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -236,6 +290,16 @@ export function VideoEdgeLab({
             />
           </label>
 
+          <button
+            type="button"
+            className="btn"
+            disabled={isAnalyzing}
+            onClick={() => void scanCurrentFrameWithGemini()}
+          >
+            <ScanEye size={15} aria-hidden="true" />
+            Scan Frame (Gemini)
+          </button>
+
           {!isRecording ? (
             <button type="button" className="btn btn-primary" onClick={startRecording}>
               Record Annotated WebM
@@ -259,9 +323,10 @@ export function VideoEdgeLab({
             <div className="telemetry-value mono-telemetry">{measuredFps} FPS</div>
           </div>
           <div className="telemetry-cell">
-            <div className="telemetry-label">Delta-Keyframe Bandwidth Saved</div>
+            <div className="telemetry-label">Pixel Delta &amp; Water Index</div>
             <div className="telemetry-value mono-telemetry">
-              {edgeMetrics.bandwidthSavedPct}% ({edgeMetrics.keyframesEscalated}/{edgeMetrics.framesAnalyzed} keyframes)
+              &Delta;{frameStats.pixelDeltaPct}% · H2O {frameStats.waterCoveragePct}%{" "}
+              {frameStats.shouldEscalateKeyframe ? "(KEYFRAME)" : "(SKIP)"}
             </div>
           </div>
         </div>

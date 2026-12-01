@@ -1,6 +1,7 @@
 {
   "name": "drishti-eo",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "DRISHTI-EO: Agentic AI-Powered Disaster Assessment & Emergency Response System with 3D UAV Georeferencing, Multi-Temporal EO/SAR Fusion, Edge Video Analytics, and Blocked-Road Spatial Routing.",
@@ -15,6 +16,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint": "oxlint -c .oxlintrc.json src api tests",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -34,6 +36,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "oxlint": "^1.96.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
