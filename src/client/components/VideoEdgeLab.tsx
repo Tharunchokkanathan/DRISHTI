@@ -217,6 +217,7 @@ export function VideoEdgeLab({
         <div className="header-controls">
           <button
             type="button"
+            aria-pressed={isPlaying}
             className="btn"
             onClick={() => setIsPlaying((p) => !p)}
           >
@@ -271,12 +272,13 @@ export function VideoEdgeLab({
           </p>
         )}
 
-        <video ref={videoRef} className="sr-only" muted playsInline />
+        <video ref={videoRef} className="sr-only" aria-hidden="true" muted playsInline />
 
         <canvas
           ref={canvasRef}
           width={860}
           height={440}
+          role="img"
           className="canvas-stage"
           aria-label="Annotated UAV video stream with real-time bounding boxes and georeferenced coordinates"
         />

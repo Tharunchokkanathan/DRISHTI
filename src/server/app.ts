@@ -1,38 +1,82 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import type { ZodType } from "zod";
 import {
   CHENNAI_2015_FLOOD_TIMELINE,
   type LiveEnvironmentSnapshot,
 } from "../core/chennaiFlood2015.js";
 import { detectionsToCsv, detectionsToGeoJson } from "../core/exports.js";
 import { evaluateGeorefAccuracy, georeferenceDetections } from "../core/georef.js";
+import { mergeTelemetry } from "../core/missionBuilder.js";
 import { parseNavicNmea } from "../core/navic.js";
 import { getScenarioById, SCENARIO_PRESETS } from "../core/scenarios.js";
-import { runMissionAgents } from "./agents.js";
+import { runAssistantCommander, runMissionAgents } from "./agents.js";
 import {
   AnalyzeMissionSchema,
+  AssistantAskSchema,
   ExportDetectionsSchema,
   GeorefEvaluateSchema,
   NavicParseSchema,
+  validateUploadedImageMagicBytes,
 } from "./validation.js";
 
+const SECURITY_CSP =
+  "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+/** Shared JSON parser and Zod validator preventing route boilerplate duplication. */
+async function parseJsonBody<T>(
+  c: Context,
+  schema: ZodType<T>,
+  errorMessage = "Validation failed"
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return { ok: false, response: c.json({ error: "Invalid JSON payload" }, 400) };
+  }
+
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: c.json({ error: errorMessage, details: parsed.error.flatten() }, 400),
+    };
+  }
+  return { ok: true, data: parsed.data };
+}
+
+/** Create the Hono REST API server with hardened headers, validation, and rate guards. */
 export function createApiApp(): Hono {
   const app = new Hono();
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
-  // Security headers and payload size guard across all routes
   app.use("*", async (c, next) => {
     const contentLength = Number(c.req.header("content-length") || "0");
     if (contentLength > 3 * 1024 * 1024) {
       return c.json({ error: "Payload exceeds 3 MB security limit" }, 413);
     }
+
+    if (c.req.path === "/api/mission/analyze" || c.req.path === "/api/assistant/ask") {
+      const clientKey = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+      const now = Date.now();
+      const bucket = rateBuckets.get(clientKey);
+      if (bucket && bucket.resetAt > now) {
+        bucket.count += 1;
+        if (bucket.count > 90) {
+          return c.json({ error: "Rate limit exceeded. Retry shortly." }, 429);
+        }
+      } else {
+        rateBuckets.set(clientKey, { count: 1, resetAt: now + 60_000 });
+      }
+    }
+
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
-    c.header(
-      "Content-Security-Policy",
-      "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-    );
+    c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+    c.header("Content-Security-Policy", SECURITY_CSP);
   });
 
   app.get("/api/health", (c) => {
@@ -143,151 +187,88 @@ export function createApiApp(): Hono {
         };
       }
     } catch {
-      // Fallback snapshot ensures clean offline/CI resilience
+      // Offline/timeout fallback ensures uninterrupted emergency console resilience.
     } finally {
       clearTimeout(timer);
     }
 
-    return c.json({
-      live,
-      historical2015: CHENNAI_2015_FLOOD_TIMELINE,
-    });
+    return c.json({ live, historical2015: CHENNAI_2015_FLOOD_TIMELINE });
   });
 
   app.post("/api/georef/evaluate", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON payload" }, 400);
-    }
-
-    const parsed = GeorefEvaluateSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Validation failed", details: parsed.error.flatten() },
-        400
-      );
-    }
+    const parsed = await parseJsonBody(c, GeorefEvaluateSchema);
+    if (!parsed.ok) return parsed.response;
 
     const scenario = getScenarioById(parsed.data.scenarioId);
-    const ov = parsed.data.telemetryOverride;
-    const telemetry = ov
-      ? {
-          ...scenario.telemetry,
-          gnss: { ...scenario.telemetry.gnss, ...ov.gnss },
-          orientation: { ...scenario.telemetry.orientation, ...ov.orientation },
-          intrinsics: { ...scenario.telemetry.intrinsics, ...ov.intrinsics },
-        }
-      : scenario.telemetry;
-
+    const telemetry = mergeTelemetry(scenario.telemetry, parsed.data.telemetryOverride);
     const detections = georeferenceDetections(scenario.detections, telemetry);
-    const accuracyReport = evaluateGeorefAccuracy(
-      scenario.groundControlPoints,
-      telemetry,
-      10.0
-    );
+    const accuracyReport = evaluateGeorefAccuracy(scenario.groundControlPoints, telemetry, 10.0);
 
     return c.json({ telemetry, detections, accuracyReport });
   });
 
   app.post("/api/navic/parse", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON payload" }, 400);
-    }
-
-    const parsed = NavicParseSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid NMEA payload", details: parsed.error.flatten() },
-        400
-      );
-    }
+    const parsed = await parseJsonBody(c, NavicParseSchema, "Invalid NMEA payload");
+    if (!parsed.ok) return parsed.response;
 
     try {
-      const summary = parseNavicNmea(parsed.data.sentence);
-      return c.json(summary);
+      return c.json(parseNavicNmea(parsed.data.sentence));
     } catch (err) {
       return c.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Failed to decode NMEA sentence",
-        },
+        { error: err instanceof Error ? err.message : "Failed to decode NMEA sentence" },
         400
       );
     }
   });
 
   app.post("/api/mission/analyze", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON payload" }, 400);
+    const parsed = await parseJsonBody(c, AnalyzeMissionSchema);
+    if (!parsed.ok) return parsed.response;
+
+    if (parsed.data.imageBase64 && parsed.data.imageMimeType) {
+      if (!validateUploadedImageMagicBytes(parsed.data.imageBase64, parsed.data.imageMimeType)) {
+        return c.json({ error: "Uploaded image header does not match declared MIME type" }, 400);
+      }
     }
 
-    const parsed = AnalyzeMissionSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Validation failed", details: parsed.error.flatten() },
-        400
-      );
-    }
+    return c.json(await runMissionAgents(parsed.data));
+  });
 
-    const result = await runMissionAgents(parsed.data);
-    return c.json(result);
+  app.post("/api/assistant/ask", async (c) => {
+    const parsed = await parseJsonBody(c, AssistantAskSchema, "Invalid assistant query");
+    if (!parsed.ok) return parsed.response;
+
+    const scenario = getScenarioById(parsed.data.scenarioId);
+    const telemetry = mergeTelemetry(scenario.telemetry, parsed.data.telemetryOverride);
+    const recommendation = await runAssistantCommander({
+      ...parsed.data,
+      telemetry,
+    });
+    return c.json(recommendation);
   });
 
   app.post("/api/export/geojson", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON payload" }, 400);
-    }
-
-    const parsed = ExportDetectionsSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Invalid detections payload" }, 400);
-    }
+    const parsed = await parseJsonBody(c, ExportDetectionsSchema, "Invalid detections payload");
+    if (!parsed.ok) return parsed.response;
 
     const fc = detectionsToGeoJson(parsed.data.detections);
-    c.header("Content-Type", "application/geo+json; charset=utf-8");
-    c.header(
-      "Content-Disposition",
-      'attachment; filename="drishti-detections.geojson"'
-    );
-    return c.body(JSON.stringify(fc, null, 2));
+    return c.body(JSON.stringify(fc, null, 2), 200, {
+      "Content-Type": "application/geo+json; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="drishti-detections.geojson"',
+    });
   });
 
   app.post("/api/export/csv", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON payload" }, 400);
-    }
-
-    const parsed = ExportDetectionsSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Invalid detections payload" }, 400);
-    }
+    const parsed = await parseJsonBody(c, ExportDetectionsSchema, "Invalid detections payload");
+    if (!parsed.ok) return parsed.response;
 
     const csv = detectionsToCsv(parsed.data.detections);
-    c.header("Content-Type", "text/csv; charset=utf-8");
-    c.header(
-      "Content-Disposition",
-      'attachment; filename="drishti-detections.csv"'
-    );
-    return c.body(csv);
+    return c.body(csv, 200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="drishti-detections.csv"',
+    });
   });
 
-  app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));
-
+  app.notFound((c) => c.json({ error: "Endpoint not found" }, 404));
   return app;
 }

@@ -8,34 +8,36 @@
 ## 1. Chosen Vertical
 
 **Disaster Management & Earth Observation Response (ISRO Disaster Management Support Programme — DMSP Vertical).**  
-DRISHTI-EO serves **Emergency Incident Commanders, NDRF Rescue Coordinators, and UAV/GIS Analysts** responding to severe urban and coastal floods across Chennai (Adyar/Kotturpuram, Ennore Industrial Creek, and Velachery/Pallikaranai).
+DRISHTI-EO serves **four specialized responder personas** — **NDRF Swift-Water Rescue**, **108 Trauma & Medical Dispatch**, **ISRO / UAV GIS Analysts**, and **District Incident Commanders** — responding to severe urban and coastal floods across Chennai (Adyar/Kotturpuram, Ennore Industrial Creek, and Velachery/Pallikaranai).
 
 ---
 
 ## 2. Approach and Logic
 
-Rather than wrapping a single chat prompt around static mock text, DRISHTI-EO decouples **deterministic geospatial & photogrammetric math** from **multi-agent multimodal AI reasoning**:
+Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO decouples **deterministic geospatial math**, **persona/constraint context adaptation**, and **multi-agent AI reasoning**:
 
-1. **3D Pinhole Camera Photogrammetry (`src/core/georef.ts`):**
-   - Converts normalized object bounding boxes `[ymin, xmin, ymax, xmax]` into pixel centers `(u, v)`, applies radial distortion correction (`k1`), rotates the optical ray through 3D gimbal Euler angles (`roll`, `pitch`, `yaw`), intersects the ground plane at UAV altitude (`AGL`), and converts metric East-North-Up (ENU) offsets to **WGS84 `(lat, lon)`** coordinates.
-   - Evaluates projected ground locations against known Ground Control Points (GCPs) in real time to verify **Mean Positional Error (MPE) ≤ 10.0 metres**.
-2. **ISRO NavIC (IRNSS) NMEA Telemetry Modeling (`src/core/navic.ts`):**
+1. **Context-Aware Responder Assistant (`src/core/contextAssistant.ts` & `POST /api/assistant/ask`):**
+   - Evaluates the responder's **active role** and **unit/vehicle clearance** (`Inflatable Rescue Boat ≤ 350 m³/s`, `4x4 High-Clearance Ambulance ≤ 135 m³/s`, `Heavy 10T Fire Tender ≤ 90 m³/s`) alongside live river discharge, cloud occlusion (`≥ 55%` triggers mandatory SAR radar), and Georef calibration (`MPE ≤ 10m`).
+   - Computes an operational verdict (`GO`, `CAUTION`, `REROUTE`), recommended staging corridor, sensor directive, and grounded rationale points, optionally synthesized via **Gemini (`gemini-4-hydrogen` with automatic `gemini-2.5-flash` fallback)**.
+2. **3D Pinhole Camera Photogrammetry (`src/core/georef.ts`):**
+   - Converts normalized object bounding boxes `[ymin, xmin, ymax, xmax]` into pixel centers `(u, v)`, applies radial distortion correction (`k1`), rotates the optical ray through 3D gimbal Euler angles (`roll`, `pitch`, `yaw`), intersects the ground plane at UAV altitude (`AGL`), and projects metric ENU offsets to **WGS84 `(lat, lon)`** coordinates while verifying **Mean Positional Error (MPE) ≤ 10.0 metres**.
+3. **ISRO NavIC (IRNSS) NMEA Telemetry Modeling (`src/core/navic.ts`):**
    - Uses `nmea-simple` to encode and decode checksummed `$GIGGA` / `$GNRMC` / `$GNGSA` sentences, mapping HDOP and constellation talker IDs (`GI` = NavIC) into horizontal uncertainty bounds (`±m`).
-3. **Real 2015 Chennai Flood + Live Open-Meteo Hydrology (`src/core/chennaiFlood2015.ts`):**
+4. **Real 2015 Chennai Flood + Live Open-Meteo Hydrology (`src/core/chennaiFlood2015.ts`):**
    - Integrates verified **Nov 28 – Dec 6, 2015** GloFAS river discharge (`11.05 m³/s` → `269.40 m³/s` peak on Dec 2) and ERA5 rainfall alongside IMD Tambaram (~494 mm) / Chembarambakkam (~29,000 cusecs) milestones, plus live Open-Meteo Weather & Flood API telemetry (`GET /api/env/chennai`).
-   - Discharge thresholds automatically trip submerged bridges/subways (`deriveBlockedEdgesFromDischarge`) and dynamically recompute rescue detours.
-4. **Flood-Aware A* Spatial Routing & Priority Scoring (`src/core/spatialRouting.ts`):**
-   - Clusters detections within 220 m, runs shortest-path A* over the road network avoiding flooded segments, computes detour factors (or falls back to boat/airlift vectors when cut off), and ranks zones (`P1-CRITICAL`, `P2-URGENT`, `P3-MONITOR`) using stranded population exposure, structural damage severity, and isolation penalties.
+   - Discharge thresholds automatically trip submerged bridges/subways (`deriveBlockedEdgesFromDischarge`) and recompute rescue detours.
+5. **Flood-Aware A\* Spatial Routing & Priority Scoring (`src/core/spatialRouting.ts`):**
+   - Clusters detections within 220 m, runs shortest-path A\* over the road network avoiding flooded segments, computes detour factors (or falls back to boat/airlift vectors when isolated), and ranks zones (`P1-CRITICAL`, `P2-URGENT`, `P3-MONITOR`).
 
 ---
 
 ## 3. How the Solution Works
 
 ```text
-[UAV Frame/Video + Optical/SAR/Hyperspectral + Open-Meteo + NavIC $GIGGA]
+[UAV Frame/Video + Optical/SAR/Hyperspectral + Open-Meteo + NavIC $GIGGA + User Context]
                                   │
                                   ▼
-   Agent 1: Perception & EO Interpreter  (@google/genai · gemini-4-hydrogen)
+   Agent 1: Perception & EO Interpreter  (@google/genai · gemini-4-hydrogen / gemini-2.5-flash)
                                   │
                                   ▼
    Agent 2: 3D Georeferencing Tool       (Pinhole Ray Projection · MPE <= 10m)
@@ -47,16 +49,11 @@ Rather than wrapping a single chat prompt around static mock text, DRISHTI-EO de
    Agent 4: Spatial Reasoning & A*       (Flood-Blocked Detours & Facility ETA)
                                   │
                                   ▼
-   Agent 5: Explainable Commander        (Resource Orders + GeoJSON / CSV / WebM)
+   Agent 5: Context Responder Commander  (Persona Verdict GO/CAUTION/REROUTE + GeoJSON / CSV / WebM)
 ```
 
-- **Frontend (`src/client/`):** Built with React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`) and an accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive tabs:
-  - **Mission:** Synchronized Leaflet map, live SOS pin drop, clickable flooded-road toggles, 2015/Live flood replay bar, and priority dispatch queue.
-  - **EO / SAR:** Multi-temporal swipe comparator (Pre-Disaster Optical vs SAR Radar & Hyperspectral).
-  - **Edge UAV:** Browser-side bounding-box video stream with FPS/bandwidth metrics, UAV image upload (`gemini-4-hydrogen`), and downloadable annotated `.webm` export.
-  - **Georef 10m:** Interactive altitude/yaw/pitch/roll/focal-length sliders, live GCP error table, and ISRO NavIC `$GIGGA` NMEA decoder.
-  - **Agents:** Inspectable 5-agent execution payloads and 1-click **RFC-7946 GeoJSON** and **injection-safe CSV** downloads.
-- **Backend (`src/server/` & `api/index.ts`):** Hono TypeScript API deployed cleanly on both **Vercel** (`getRequestListener`) and **Google Cloud Run** (`Dockerfile`, `PORT=8080`).
+- **Modular Frontend (`src/client/`):** React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`), clean controller hook (`useMissionController.ts`), `ErrorBoundary`, and accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive views (`Mission`, `EO / SAR`, `Edge UAV`, `Georef 10m`, `Agents`).
+- **Hardened Backend (`src/server/` & `api/index.ts`):** Hono TypeScript API with shared deterministic mission pipeline (`src/core/missionBuilder.ts`) and Zod schema parser (`parseJsonBody`), deployed on **Vercel** (`getRequestListener`) and containerized for **Google Cloud Run** (`Dockerfile`, `PORT=8080`).
 
 ---
 
@@ -64,19 +61,20 @@ Rather than wrapping a single chat prompt around static mock text, DRISHTI-EO de
 
 1. **Flat Local Ground Approximation:** 3D pinhole projection intersects a local horizontal ground plane at `altitudeAGL_m` rather than a full DEM terrain mesh (accurate within `< 2m` across flat coastal Chennai basins).
 2. **NavIC & Benchmark Scenarios:** Built-in Chennai flood corridors, GCPs, and `$GIGGA` NMEA sentences are explicitly labeled as **NavIC-modeled benchmark data** anchored to real Chennai coordinates and verified Dec 2015 Open-Meteo GloFAS/ERA5 hydrology.
-3. **Edge Inference Telemetry:** Browser `<canvas>` frame overlays model an embedded Jetson Orin Nano INT8 delta-keyframe triage budget; users can upload live UAV photos/videos for real-time tracking and `.webm` export.
-4. **Resilient AI Fallback:** When `GEMINI_API_KEY` is configured on the server, `gemini-4-hydrogen` handles multimodal vision perception and commander briefs (with an 8s timeout); if absent or rate-limited, deterministic tool fallbacks keep all 5 agents operational.
+3. **Vehicle Discharge Gates:** Default flood wading thresholds (`90 m³/s` heavy truck, `135 m³/s` 4x4 ambulance, `350 m³/s` inflatable boat) model typical embankment submergence levels mapped to Adyar GloFAS gauge flow.
+4. **Resilient AI Fallback:** When `GEMINI_API_KEY` is configured on the server, `gemini-4-hydrogen` / `gemini-2.5-flash` handles multimodal perception, tactical Q&A, and commander briefs; if absent or unavailable, deterministic tool engines guarantee full operation.
 
 ---
 
 ## 5. Verification, Security & Local Run
 
-- **Tests (`vitest`):** 25 unit & API integration tests covering 3D georeferencing (`MPE <= 10m`), NavIC NMEA parsing, 2015 flood threshold tripping, blocked-road A* routing, RFC-7946 GeoJSON / CSV formula-injection neutralization, CSP/security headers, and Zod payload validation.
-- **Security:** `GEMINI_API_KEY` stored strictly in server env vars, 3 MB request body cap (`HTTP 413`), strict Zod validation (`HTTP 400`), `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and strict `Content-Security-Policy`.
+- **Tests & Linting (`vitest`, `oxlint`, `tsc`):** 32 unit, API, security, context-assistant, and UI accessibility tests across 9 suites plus strict TypeScript (`noUnusedLocals`, `noUnusedParameters`) and `oxlint`.
+- **Security:** `GEMINI_API_KEY` stored strictly in server env vars, 3 MB request cap (`HTTP 413`), per-IP rate limiting (`HTTP 429`), strict Zod schemas (`HTTP 400`), upload magic-byte verification, CSV formula neutralization, plus HSTS, CSP, `X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff` across both API and Vercel static responses.
 
 ```bash
 npm install
 npm run typecheck
+npm run lint
 npm test
 npm run build
 npm run dev

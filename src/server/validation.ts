@@ -105,3 +105,43 @@ export const ExportDetectionsSchema = z.object({
     )
     .max(500),
 });
+
+export const AssistantAskSchema = z.object({
+  scenarioId: z.string().regex(/^[a-z0-9-]+$/i).default("adyar-surge"),
+  persona: z
+    .enum(["ndrf_rescue", "ambulance_medical", "gis_analyst", "incident_commander"])
+    .default("ndrf_rescue"),
+  vehicleClearance: z
+    .enum(["rescue_boat", "ambulance_4x4", "heavy_truck_10t"])
+    .default("rescue_boat"),
+  question: z.string().trim().min(2).max(400),
+  riverDischargeM3s: z.number().min(0).max(5000).default(172.78),
+  cloudCoverPct: z.number().min(0).max(100).default(96),
+  blockedEdgeIds: z.array(z.string().max(80)).max(50).default([]),
+  telemetryOverride: TelemetryOverrideSchema.optional(),
+  useLiveGemini: z.boolean().optional(),
+});
+
+/** Verify uploaded base64 payload matches the declared raster image magic bytes. */
+export function validateUploadedImageMagicBytes(
+  base64: string,
+  mimeType: "image/jpeg" | "image/png" | "image/webp"
+): boolean {
+  try {
+    const clean = base64.includes(",") ? base64.split(",").pop() || "" : base64;
+    const head = Buffer.from(clean.slice(0, 24), "base64");
+    if (head.length < 4) return false;
+    if (mimeType === "image/png") {
+      return head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+    }
+    if (mimeType === "image/jpeg") {
+      return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+    }
+    if (mimeType === "image/webp") {
+      return head.subarray(0, 4).toString("ascii") === "RIFF";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}

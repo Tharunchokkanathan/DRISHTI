@@ -1,26 +1,25 @@
 import { GoogleGenAI } from "@google/genai";
+import { evaluateResponderDecision } from "../core/contextAssistant.js";
+import { evaluateGeorefAccuracy, georeferenceDetections } from "../core/georef.js";
 import {
-  evaluateGeorefAccuracy,
-  georeferenceDetections,
-} from "../core/georef.js";
+  buildDeterministicAgentTrace,
+  mergeTelemetry,
+  type TelemetryOverridePatch,
+} from "../core/missionBuilder.js";
 import { getScenarioById } from "../core/scenarios.js";
 import { computePriorityDispatchPlans } from "../core/spatialRouting.js";
 import type {
-  AgentTraceStep,
+  AssistantContextInput,
+  AssistantRecommendation,
   EdgePipelineMetrics,
   MissionAnalysisResponse,
   RawDetection,
-  UavTelemetry,
 } from "../core/types.js";
 
 export interface AnalyzeMissionInput {
   scenarioId: string;
   blockedEdgeIds?: string[];
-  telemetryOverride?: {
-    gnss?: Partial<UavTelemetry["gnss"]>;
-    orientation?: Partial<UavTelemetry["orientation"]>;
-    intrinsics?: Partial<UavTelemetry["intrinsics"]>;
-  };
+  telemetryOverride?: TelemetryOverridePatch;
   customDetections?: RawDetection[];
   imageBase64?: string;
   imageMimeType?: "image/jpeg" | "image/png" | "image/webp";
@@ -44,21 +43,11 @@ const DETECTION_JSON_SCHEMA = {
           id: { type: "string" },
           objectClass: {
             type: "string",
-            enum: [
-              "person",
-              "vehicle",
-              "building",
-              "road_segment",
-              "flood_zone",
-              "bridge",
-            ],
+            enum: ["person", "vehicle", "building", "road_segment", "flood_zone", "bridge"],
           },
           label: { type: "string" },
           confidence: { type: "number" },
-          bboxNorm: {
-            type: "array",
-            items: { type: "number" },
-          },
+          bboxNorm: { type: "array", items: { type: "number" } },
           severity: {
             type: "string",
             enum: ["catastrophic", "major", "minor", "intact"],
@@ -69,32 +58,21 @@ const DETECTION_JSON_SCHEMA = {
           },
           notes: { type: "string" },
         },
-        required: [
-          "id",
-          "objectClass",
-          "label",
-          "confidence",
-          "bboxNorm",
-          "severity",
-          "source",
-        ],
+        required: ["id", "objectClass", "label", "confidence", "bboxNorm", "severity", "source"],
       },
     },
   },
   required: ["detections"],
 };
 
-function mergeTelemetry(
-  base: UavTelemetry,
-  override?: AnalyzeMissionInput["telemetryOverride"]
-): UavTelemetry {
-  if (!override) return base;
-  return {
-    ...base,
-    gnss: { ...base.gnss, ...override.gnss },
-    orientation: { ...base.orientation, ...override.orientation },
-    intrinsics: { ...base.intrinsics, ...override.intrinsics },
-  };
+type GeminiEngineModel = "gemini-4-hydrogen" | "gemini-2.5-flash";
+
+function hasConfiguredGeminiKey(useLiveGemini?: boolean): string | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === "your_gemini_api_key_here" || useLiveGemini === false) {
+    return null;
+  }
+  return apiKey;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -106,91 +84,131 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+function normalizeDetections(list: RawDetection[]): RawDetection[] {
+  return list.slice(0, 20).map((det, idx) => ({
+    id: det.id || `gem-det-${idx + 1}`,
+    objectClass: det.objectClass,
+    label: det.label,
+    confidence: Math.min(1, Math.max(0.1, Number(det.confidence) || 0.85)),
+    bboxNorm: [
+      Math.min(990, Math.max(0, Number(det.bboxNorm?.[0]) || 100)),
+      Math.min(990, Math.max(0, Number(det.bboxNorm?.[1]) || 100)),
+      Math.min(1000, Math.max(10, Number(det.bboxNorm?.[2]) || 250)),
+      Math.min(1000, Math.max(10, Number(det.bboxNorm?.[3]) || 250)),
+    ],
+    severity: det.severity,
+    source: det.source ?? "uav_rgb",
+    notes: det.notes,
+  }));
+}
+
+async function runGeminiTextPrompt(
+  apiKey: string,
+  systemInstruction: string,
+  userPrompt: string
+): Promise<{ text: string; model: GeminiEngineModel } | null> {
+  const client = new GoogleGenAI({ apiKey });
+
+  // Fast check against Gemini Interactions API first, then standard GenerateContent fallback.
+  try {
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: "gemini-4-hydrogen",
+        system_instruction: systemInstruction,
+        input: userPrompt,
+      }),
+      3200
+    );
+    const out = interaction.output_text?.trim();
+    if (out) return { text: out, model: "gemini-4-hydrogen" };
+  } catch {
+    // Fall through to stable GenerateContent endpoint for standard AI Studio keys.
+  }
+
+  try {
+    const resp = await withTimeout(
+      client.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: userPrompt,
+        config: { systemInstruction },
+      }),
+      4200
+    );
+    const out = resp.text?.trim();
+    if (out) return { text: out, model: "gemini-2.5-flash" };
+  } catch {
+    // Graceful deterministic fallback handled by caller.
+  }
+
+  return null;
+}
+
 async function runGeminiPerception(
   apiKey: string,
   imageBase64: string,
   imageMimeType: "image/jpeg" | "image/png" | "image/webp",
   scenarioContext: string
-): Promise<RawDetection[] | null> {
+): Promise<{ detections: RawDetection[]; model: GeminiEngineModel } | null> {
+  const client = new GoogleGenAI({ apiKey });
+  const sysPrompt =
+    "You are an ISRO-grade disaster imagery analyst. Detect trapped people, vehicles, damaged buildings, bridges, blocked roads, and flood zones on a 0-1000 normalized [ymin, xmin, ymax, xmax] scale.";
+  const userText = `Analyze this disaster UAV/satellite image in context of: ${scenarioContext}. Return JSON matching the detections schema with normalized [ymin, xmin, ymax, xmax] coordinates.`;
+
   try {
-    const client = new GoogleGenAI({ apiKey });
     const interaction = await withTimeout(
       client.interactions.create({
         model: "gemini-4-hydrogen",
-        system_instruction:
-          "You are an ISRO-grade disaster imagery analyst. Detect trapped people, vehicles, damaged buildings, bridges, blocked roads, and flood zones. Return bounding boxes on a 0-1000 normalized [ymin, xmin, ymax, xmax] scale.",
+        system_instruction: sysPrompt,
         input: [
-          {
-            type: "image",
-            data: imageBase64,
-            mime_type: imageMimeType,
-          },
-          {
-            type: "text",
-            text: `Analyze this disaster UAV/satellite image in context of: ${scenarioContext}. Return JSON matching the schema with accurate normalized bounding boxes [ymin, xmin, ymax, xmax] between 0 and 1000.`,
-          },
+          { type: "image", data: imageBase64, mime_type: imageMimeType },
+          { type: "text", text: userText },
         ],
         response_format: DETECTION_JSON_SCHEMA,
         response_mime_type: "application/json",
       }),
-      8000
+      4500
     );
-
-    const rawText = interaction.output_text;
-    if (!rawText) return null;
-    const parsed = JSON.parse(rawText) as { detections?: RawDetection[] };
-    if (!Array.isArray(parsed.detections) || parsed.detections.length === 0) {
-      return null;
+    if (interaction.output_text) {
+      const parsed = JSON.parse(interaction.output_text) as { detections?: RawDetection[] };
+      if (Array.isArray(parsed.detections) && parsed.detections.length > 0) {
+        return { detections: normalizeDetections(parsed.detections), model: "gemini-4-hydrogen" };
+      }
     }
-
-    return parsed.detections.slice(0, 20).map((det, idx) => ({
-      id: det.id || `gem-det-${idx + 1}`,
-      objectClass: det.objectClass,
-      label: det.label,
-      confidence: Math.min(1, Math.max(0.1, Number(det.confidence) || 0.85)),
-      bboxNorm: [
-        Math.min(990, Math.max(0, Number(det.bboxNorm?.[0]) || 100)),
-        Math.min(990, Math.max(0, Number(det.bboxNorm?.[1]) || 100)),
-        Math.min(1000, Math.max(10, Number(det.bboxNorm?.[2]) || 250)),
-        Math.min(1000, Math.max(10, Number(det.bboxNorm?.[3]) || 250)),
-      ],
-      severity: det.severity,
-      source: det.source ?? "uav_rgb",
-      notes: det.notes,
-    }));
   } catch {
-    return null;
+    // Fall through to Gemini 2.5 Flash vision JSON mode.
   }
-}
 
-async function runGeminiCommanderBrief(
-  apiKey: string,
-  summaryPayload: string
-): Promise<string | null> {
   try {
-    const client = new GoogleGenAI({ apiKey });
-    const interaction = await withTimeout(
-      client.interactions.create({
-        model: "gemini-4-hydrogen",
-        system_instruction:
-          "You are an Incident Response Commander synthesizing explainable rescue dispatches. Cite exact zone names, coordinates, detour factors, and evidence IDs in 2 crisp operational sentences.",
-        input: summaryPayload,
+    const resp = await withTimeout(
+      client.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [
+          { inlineData: { data: imageBase64, mimeType: imageMimeType } },
+          { text: userText },
+        ],
+        config: {
+          systemInstruction: sysPrompt,
+          responseMimeType: "application/json",
+          responseJsonSchema: DETECTION_JSON_SCHEMA,
+        },
       }),
-      7000
+      5500
     );
-    return interaction.output_text?.trim() || null;
+    if (resp.text) {
+      const parsed = JSON.parse(resp.text) as { detections?: RawDetection[] };
+      if (Array.isArray(parsed.detections) && parsed.detections.length > 0) {
+        return { detections: normalizeDetections(parsed.detections), model: "gemini-2.5-flash" };
+      }
+    }
   } catch {
     return null;
   }
+
+  return null;
 }
 
 /**
- * Executes the 5-agent disaster assessment and emergency response pipeline:
- * 1. Perception & EO Interpreter
- * 2. 3D Georeferencing & <=10m Accuracy Verifier
- * 3. Multi-Temporal SAR & Hyperspectral Damage Analyst
- * 4. Spatial Reasoning & Blocked-Road A* Router
- * 5. Explainable Resource Allocation Commander
+ * Executes the 5-agent disaster assessment and emergency response pipeline.
  */
 export async function runMissionAgents(
   input: AnalyzeMissionInput
@@ -199,113 +217,36 @@ export async function runMissionAgents(
   const telemetry = mergeTelemetry(scenario.telemetry, input.telemetryOverride);
   const blockedEdgeIds =
     input.blockedEdgeIds ??
-    scenario.roadGraph.edges
-      .filter((e) => e.initiallyBlocked)
-      .map((e) => e.id);
+    scenario.roadGraph.edges.filter((e) => e.initiallyBlocked).map((e) => e.id);
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const canCallGemini = Boolean(
-    apiKey && apiKey !== "your_gemini_api_key_here" && input.useLiveGemini !== false
-  );
+  const apiKey = hasConfiguredGeminiKey(input.useLiveGemini);
+  let activeModel: GeminiEngineModel | null = null;
 
-  let usedLiveGemini = false;
-  const agentTrace: AgentTraceStep[] = [];
-
-  // Agent 1: Perception & EO Interpreter
   const t1Start = performance.now();
   let rawDetections: RawDetection[] =
     input.customDetections && input.customDetections.length > 0
       ? input.customDetections
       : scenario.detections;
 
-  if (canCallGemini && apiKey && input.imageBase64 && input.imageMimeType) {
-    const geminiDets = await runGeminiPerception(
+  if (apiKey && input.imageBase64 && input.imageMimeType) {
+    const visionResult = await runGeminiPerception(
       apiKey,
       input.imageBase64,
       input.imageMimeType,
       `${scenario.name} (${scenario.region})`
     );
-    if (geminiDets) {
-      rawDetections = geminiDets;
-      usedLiveGemini = true;
+    if (visionResult) {
+      rawDetections = visionResult.detections;
+      activeModel = visionResult.model;
     }
   }
-
   const t1Duration = Math.max(1, Math.round(performance.now() - t1Start));
-  agentTrace.push({
-    agentId: "perception",
-    agentName: "Agent 1 · Perception & EO Interpreter",
-    role: "Multimodal object, survivor, and infrastructure detection",
-    mode: usedLiveGemini ? "gemini-4-hydrogen" : "deterministic-tool",
-    durationMs: t1Duration,
-    summary: `Identified ${rawDetections.length} objects across UAV RGB, Optical EO, SAR radar, and Hyperspectral feeds.`,
-    toolCalls: usedLiveGemini
-      ? ["gemini-4-hydrogen:interactions.create(image+schema)"]
-      : ["edge-frame-detector:triageDetections()"],
-    structuredOutput: {
-      detectionCount: rawDetections.length,
-      classes: [...new Set(rawDetections.map((d) => d.objectClass))],
-    },
-  });
 
-  // Agent 2: Georeferencing & Accuracy Verifier
   const t2Start = performance.now();
   const georefDetections = georeferenceDetections(rawDetections, telemetry);
-  const accuracyReport = evaluateGeorefAccuracy(
-    scenario.groundControlPoints,
-    telemetry,
-    10.0
-  );
+  const accuracyReport = evaluateGeorefAccuracy(scenario.groundControlPoints, telemetry, 10.0);
   const t2Duration = Math.max(1, Math.round(performance.now() - t2Start));
 
-  agentTrace.push({
-    agentId: "georeferencing",
-    agentName: "Agent 2 · 3D Georeferencing Tool",
-    role: "GNSS + gimbal orientation + pinhole intrinsics projection",
-    mode: "deterministic-tool",
-    durationMs: t2Duration,
-    summary: `Projected ${georefDetections.length} detections to WGS84 coordinates. Benchmark MPE = ${accuracyReport.meanPositionalErrorM} m (${accuracyReport.passesTarget ? "PASS <= 10m" : "WARN > 10m"}).`,
-    toolCalls: [
-      "projectPixelToGround(uPx, vPx, telemetry)",
-      "evaluateGeorefAccuracy(GCPs, threshold=10m)",
-    ],
-    structuredOutput: {
-      meanPositionalErrorM: accuracyReport.meanPositionalErrorM,
-      rmseM: accuracyReport.rmseM,
-      passes10mTarget: accuracyReport.passesTarget,
-    },
-  });
-
-  // Agent 3: Multi-Temporal SAR & Hyperspectral Damage Analyst
-  const t3Start = performance.now();
-  const catastrophicCount = georefDetections.filter(
-    (d) => d.severity === "catastrophic"
-  ).length;
-  const majorCount = georefDetections.filter(
-    (d) => d.severity === "major"
-  ).length;
-  const t3Duration = Math.max(1, Math.round(performance.now() - t3Start));
-
-  agentTrace.push({
-    agentId: "damage_analyst",
-    agentName: "Agent 3 · Multi-Temporal SAR Damage Analyst",
-    role: "Before/After optical delta + ISRO SAR & hyperspectral fusion",
-    mode: "deterministic-tool",
-    durationMs: t3Duration,
-    summary: `Fused ${scenario.sarInundationPct}% SAR inundation mask with ${catastrophicCount} catastrophic and ${majorCount} major structural detections. ${scenario.hyperspectralAlert}.`,
-    toolCalls: [
-      "compareTemporalOptical(pre, post)",
-      "extractSarFloodMask(backscatterDropDb)",
-    ],
-    structuredOutput: {
-      sarInundationPct: scenario.sarInundationPct,
-      catastrophicCount,
-      majorCount,
-      hyperspectralAlert: scenario.hyperspectralAlert,
-    },
-  });
-
-  // Agent 4: Spatial Reasoning & Road Accessibility Router
   const t4Start = performance.now();
   const dispatchPlans = computePriorityDispatchPlans(
     georefDetections,
@@ -315,31 +256,12 @@ export async function runMissionAgents(
   );
   const t4Duration = Math.max(1, Math.round(performance.now() - t4Start));
 
-  agentTrace.push({
-    agentId: "spatial_reasoner",
-    agentName: "Agent 4 · Spatial Reasoning & A* Router",
-    role: "Blocked-road detour calculation and critical facility proximity",
-    mode: "deterministic-tool",
-    durationMs: t4Duration,
-    summary: `Evaluated ${dispatchPlans.length} impact sector(s) against ${scenario.facilities.length} facilities avoiding ${blockedEdgeIds.length} flooded road edge(s).`,
-    toolCalls: [
-      "findAccessibleFacilityRoute(centroid, roadGraph, blockedEdges)",
-      "clusterImpactZones(radius=220m)",
-    ],
-    structuredOutput: {
-      sectorCount: dispatchPlans.length,
-      blockedEdgeIds,
-      reachableSectors: dispatchPlans.filter((p) => p.nearestFacilityRoute.reachable)
-        .length,
-    },
-  });
-
-  // Agent 5: Explainable Commander & Resource Planner
   const t5Start = performance.now();
-  let commanderNote = dispatchPlans[0]?.rationale ?? "No active incidents.";
-  if (canCallGemini && apiKey && dispatchPlans.length > 0 && !usedLiveGemini) {
-    const brief = await runGeminiCommanderBrief(
+  let commanderNote: string | null = null;
+  if (apiKey && dispatchPlans.length > 0 && !activeModel) {
+    const brief = await runGeminiTextPrompt(
       apiKey,
+      "You are an Incident Response Commander synthesizing explainable rescue dispatches. Cite exact zone names, coordinates, detour factors, and evidence IDs in 2 crisp operational sentences.",
       JSON.stringify({
         scenario: scenario.name,
         topZone: dispatchPlans[0],
@@ -347,59 +269,53 @@ export async function runMissionAgents(
       })
     );
     if (brief) {
-      commanderNote = brief;
-      usedLiveGemini = true;
+      commanderNote = brief.text;
+      activeModel = brief.model;
     }
   }
   const t5Duration = Math.max(1, Math.round(performance.now() - t5Start));
 
-  if (dispatchPlans[0] && usedLiveGemini) {
+  if (dispatchPlans[0] && commanderNote) {
     dispatchPlans[0] = {
       ...dispatchPlans[0],
       rationale: `${commanderNote} [Verified MPE: ${accuracyReport.meanPositionalErrorM}m]`,
     };
   }
 
-  agentTrace.push({
-    agentId: "response_commander",
-    agentName: "Agent 5 · Explainable Response Commander",
-    role: "Priority ranking, boat/ambulance assignment & audit trail",
-    mode: usedLiveGemini ? "hybrid" : "deterministic-tool",
-    durationMs: t5Duration,
-    summary: commanderNote,
-    toolCalls: ["computePriorityDispatchPlans()", "allocateEmergencyUnits()"],
-    structuredOutput: {
-      topPriorityZone: dispatchPlans[0]?.zoneName ?? "None",
-      topPriorityScore: dispatchPlans[0]?.priorityScore ?? 0,
-      recommendedResources: dispatchPlans[0]?.resources ?? null,
-    },
+  const agentTrace = buildDeterministicAgentTrace({
+    detections: georefDetections,
+    accuracyReport,
+    dispatchPlans,
+    sarInundationPct: scenario.sarInundationPct,
+    hyperspectralAlert: scenario.hyperspectralAlert,
+    facilityCount: scenario.facilities.length,
+    blockedEdgeIds,
+    durationsMs: [t1Duration, t2Duration, 3, t4Duration, t5Duration],
   });
+
+  if (activeModel) {
+    agentTrace[4] = { ...agentTrace[4], mode: "hybrid" };
+  }
 
   const framesAnalyzed = input.edgeMetrics?.framesAnalyzed ?? 240;
   const keyframesEscalated = input.edgeMetrics?.keyframesEscalated ?? 14;
-  const bandwidthSavedPct = Number(
-    (
-      ((framesAnalyzed - Math.min(framesAnalyzed, keyframesEscalated)) /
-        Math.max(1, framesAnalyzed)) *
-      100
-    ).toFixed(1)
-  );
-
   const edgeMetrics: EdgePipelineMetrics = {
-    hardwareProfile: "Jetson Orin Nano 8GB / Browser WebGL Edge Profile",
-    quantization: "INT8 Delta-Keyframe Triage",
-    fps: input.edgeMetrics?.fps ?? 31.4,
-    latencyMsPerFrame: input.edgeMetrics?.latencyMsPerFrame ?? 28.2,
+    hardwareProfile: "Jetson Orin Nano 8GB (INT8 TensorRT Edge Profile)",
+    quantization: "INT8 Quantized YOLOv11-Nano + Temporal Delta Filter",
+    fps: input.edgeMetrics?.fps ?? 32.4,
+    latencyMsPerFrame: input.edgeMetrics?.latencyMsPerFrame ?? 27.6,
     framesAnalyzed,
     keyframesEscalated,
-    bandwidthSavedPct,
+    bandwidthSavedPct: Number(
+      Math.max(0, Math.min(99.5, (1 - keyframesEscalated / Math.max(1, framesAnalyzed)) * 100)).toFixed(1)
+    ),
   };
 
   return {
-    missionId: `msn-${Date.now()}`,
+    missionId: `msn-${Date.now().toString(36)}`,
     scenarioId: scenario.id,
-    timestampIso: telemetry.timestampIso,
-    aiEngine: usedLiveGemini ? "gemini-4-hydrogen" : "deterministic-fallback",
+    timestampIso: new Date().toISOString(),
+    aiEngine: activeModel ?? "deterministic-fallback",
     telemetry,
     detections: georefDetections,
     accuracyReport,
@@ -407,5 +323,40 @@ export async function runMissionAgents(
     agentTrace,
     edgeMetrics,
     blockedEdgeIds,
+  };
+}
+
+/**
+ * Context-aware interactive assistant combining deterministic operational gating with Gemini synthesis.
+ */
+export async function runAssistantCommander(
+  input: AssistantContextInput & { useLiveGemini?: boolean }
+): Promise<AssistantRecommendation> {
+  const baseDecision = evaluateResponderDecision(input);
+  const apiKey = hasConfiguredGeminiKey(input.useLiveGemini);
+  if (!apiKey) {
+    return baseDecision;
+  }
+
+  const geminiAnswer = await runGeminiTextPrompt(
+    apiKey,
+    `You are DRISHTI-EO Tactical Decision Assistant speaking to a ${baseDecision.personaLabel} operating ${baseDecision.vehicleLabel}. Respond in 2 concise, grounded operational sentences citing only the provided metrics and verdict (${baseDecision.verdictBadge}).`,
+    JSON.stringify({
+      question: input.question,
+      verdict: baseDecision.verdictBadge,
+      corridor: baseDecision.recommendedCorridor,
+      sensorDirective: baseDecision.sensorDirective,
+      facts: baseDecision.rationalePoints,
+    })
+  );
+
+  if (!geminiAnswer) {
+    return baseDecision;
+  }
+
+  return {
+    ...baseDecision,
+    engineMode: geminiAnswer.model,
+    answerText: geminiAnswer.text,
   };
 }

@@ -212,7 +212,7 @@ export interface MissionAnalysisResponse {
   missionId: string;
   scenarioId: string;
   timestampIso: string;
-  aiEngine: "gemini-4-hydrogen" | "deterministic-fallback";
+  aiEngine: "gemini-4-hydrogen" | "gemini-2.5-flash" | "deterministic-fallback";
   telemetry: UavTelemetry;
   detections: GeoreferencedDetection[];
   accuracyReport: GeorefAccuracyReport;
@@ -220,4 +220,38 @@ export interface MissionAnalysisResponse {
   agentTrace: AgentTraceStep[];
   edgeMetrics: EdgePipelineMetrics;
   blockedEdgeIds: string[];
+}
+
+export type ResponderPersona =
+  | "ndrf_rescue"
+  | "ambulance_medical"
+  | "gis_analyst"
+  | "incident_commander";
+
+export type VehicleClearance = "rescue_boat" | "ambulance_4x4" | "heavy_truck_10t";
+
+export interface AssistantContextInput {
+  scenarioId: string;
+  persona: ResponderPersona;
+  vehicleClearance: VehicleClearance;
+  question: string;
+  riverDischargeM3s: number;
+  cloudCoverPct: number;
+  blockedEdgeIds: string[];
+  telemetry?: UavTelemetry;
+  detections?: GeoreferencedDetection[];
+  accuracyReport?: GeorefAccuracyReport;
+  dispatchPlans?: PriorityDispatchPlan[];
+}
+
+export interface AssistantRecommendation {
+  personaLabel: string;
+  vehicleLabel: string;
+  engineMode: "gemini-4-hydrogen" | "gemini-2.5-flash" | "context-rule-engine";
+  headline: string;
+  verdictBadge: "GO" | "CAUTION" | "REROUTE";
+  recommendedCorridor: string;
+  sensorDirective: string;
+  rationalePoints: string[];
+  answerText: string;
 }

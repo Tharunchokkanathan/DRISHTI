@@ -142,4 +142,21 @@ describe("Hono API Security, Validation, and Multi-Agent Endpoints", () => {
       expect(body.dispatchPlans[0].rationale.length).toBeGreaterThan(20);
     }
   });
+
+  it("rejects spoofed image magic bytes and enforces hardened security headers", async () => {
+    const spoofRes = await app.request("/api/mission/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scenarioId: "adyar-surge",
+        imageMimeType: "image/png",
+        imageBase64: Buffer.from("<script>alert(1)</script>").toString("base64"),
+      }),
+    });
+    expect(spoofRes.status).toBe(400);
+
+    const health = await app.request("/api/health");
+    expect(health.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(health.headers.get("Strict-Transport-Security")).toContain("max-age=");
+  });
 });

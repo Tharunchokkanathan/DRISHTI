@@ -48,15 +48,13 @@ export function AgentTracePanel({
                   {step.mode} · {step.durationMs} ms
                 </span>
               </div>
-              <p style={{ margin: "4px 0", color: "var(--ink-secondary)", fontSize: "0.86rem" }}>
-                {step.role}
-              </p>
-              <p style={{ margin: "6px 0" }}>{step.summary}</p>
+              <p className="muted-copy">{step.role}</p>
+              <p className="agent-summary-line">{step.summary}</p>
               <div className="resource-line mono-telemetry">
                 <span>Tools: {step.toolCalls.join(" | ")}</span>
               </div>
-              <details style={{ marginTop: 8 }}>
-                <summary style={{ cursor: "pointer", fontSize: "0.82rem", fontWeight: 600 }}>
+              <details className="agent-details">
+                <summary className="agent-details-toggle">
                   Inspect Structured Payload
                 </summary>
                 <pre className="json-pre mono-telemetry">
@@ -92,7 +90,7 @@ export function AgentTracePanel({
                   {plan.priorityTier} · {plan.priorityScore}/100
                 </span>
               </div>
-              <p style={{ margin: "6px 0", fontSize: "0.88rem" }}>{plan.rationale}</p>
+              <p className="dispatch-rationale">{plan.rationale}</p>
               <div className="resource-line mono-telemetry">
                 <span>Boats: {plan.resources.rescueBoats}</span>
                 <span>NDRF Teams: {plan.resources.ndrfTeams}</span>

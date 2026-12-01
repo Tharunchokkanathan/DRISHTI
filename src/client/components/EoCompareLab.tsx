@@ -156,6 +156,7 @@ export function EoCompareLab({
         <div className="header-controls">
           <button
             type="button"
+            aria-pressed={layerMode === "sar-radar"}
             className={`btn${layerMode === "sar-radar" ? " btn-primary" : ""}`}
             onClick={() => setLayerMode("sar-radar")}
           >
@@ -163,6 +164,7 @@ export function EoCompareLab({
           </button>
           <button
             type="button"
+            aria-pressed={layerMode === "hyperspectral"}
             className={`btn${layerMode === "hyperspectral" ? " btn-primary" : ""}`}
             onClick={() => setLayerMode("hyperspectral")}
           >
@@ -170,6 +172,7 @@ export function EoCompareLab({
           </button>
           <button
             type="button"
+            aria-pressed={layerMode === "before-after"}
             className={`btn${layerMode === "before-after" ? " btn-primary" : ""}`}
             onClick={() => setLayerMode("before-after")}
           >
@@ -202,32 +205,36 @@ export function EoCompareLab({
           ref={canvasRef}
           width={860}
           height={390}
+          role="img"
           className="canvas-stage"
           aria-label="Split screen pre-disaster optical versus post-disaster SAR and hyperspectral satellite view"
         />
 
-        <div style={{ marginTop: 12 }}>
-          <label className="slider-control">
+        <div className="slider-control--spaced">
+          <label className="slider-control" htmlFor="eo-swipe-slider">
             <span>
               Temporal Swipe Divider:{" "}
               <strong className="mono-telemetry">{splitPct}%</strong> (Left: Pre-Disaster
               Optical · Right: {layerMode.toUpperCase()})
             </span>
             <input
+              id="eo-swipe-slider"
               type="range"
               min={5}
               max={95}
               value={splitPct}
+              aria-valuetext={`${splitPct} percent pre-disaster optical split`}
               onChange={(e) => setSplitPct(Number(e.target.value))}
             />
           </label>
         </div>
 
-        <div className="road-toggle-list" style={{ marginTop: 14 }}>
+        <div className="road-toggle-list">
           {detections.map((det) => (
             <button
               key={det.id}
               type="button"
+              aria-pressed={det.id === selectedDetectionId}
               className={`road-chip${det.id === selectedDetectionId ? " road-chip--blocked" : ""}`}
               onClick={() => onSelectDetection(det.id)}
             >
