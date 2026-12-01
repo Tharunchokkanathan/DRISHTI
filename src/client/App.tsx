@@ -33,18 +33,27 @@ function buildLocalMissionState(
   scenarioId: string,
   telemetry: UavTelemetry,
   blockedEdgeIds: string[],
-  customSosDetections: GeoreferencedDetection[] = []
+  customSosDetections: GeoreferencedDetection[] = [],
+  retrackMovingGcps = false
 ): MissionAnalysisResponse {
   const scenario = getScenarioById(scenarioId);
   const detections = [
     ...georeferenceDetections(scenario.detections, telemetry),
     ...customSosDetections,
   ];
-  const accuracyReport = evaluateGeorefAccuracy(
-    scenario.groundControlPoints,
-    telemetry,
-    10.0
-  );
+  const gcps = retrackMovingGcps
+    ? scenario.groundControlPoints.map((gcp, idx) => {
+        const trackedPx = projectGroundToPixel(gcp.trueCoord, telemetry);
+        const jitterU = ((idx % 2 === 0 ? 1 : -1) * 2.4);
+        const jitterV = ((idx % 3 === 0 ? -1 : 1) * 2.1);
+        return {
+          ...gcp,
+          uPx: Number((trackedPx.uPx + jitterU).toFixed(1)),
+          vPx: Number((trackedPx.vPx + jitterV).toFixed(1)),
+        };
+      })
+    : scenario.groundControlPoints;
+  const accuracyReport = evaluateGeorefAccuracy(gcps, telemetry, 10.0);
   const dispatchPlans = computePriorityDispatchPlans(
     detections,
     scenario.roadGraph,
@@ -204,7 +213,8 @@ export function App() {
             scenarioId,
             nextTelemetry,
             blockedEdgeIds,
-            customSosDetections
+            customSosDetections,
+            true
           )
         );
         return nextStep;

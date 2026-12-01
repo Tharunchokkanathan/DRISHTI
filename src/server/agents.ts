@@ -97,6 +97,15 @@ function mergeTelemetry(
   };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Gemini request timed out")), ms)
+    ),
+  ]);
+}
+
 async function runGeminiPerception(
   apiKey: string,
   imageBase64: string,
@@ -105,24 +114,27 @@ async function runGeminiPerception(
 ): Promise<RawDetection[] | null> {
   try {
     const client = new GoogleGenAI({ apiKey });
-    const interaction = await client.interactions.create({
-      model: "gemini-4-hydrogen",
-      system_instruction:
-        "You are an ISRO-grade disaster imagery analyst. Detect trapped people, vehicles, damaged buildings, bridges, blocked roads, and flood zones. Return bounding boxes on a 0-1000 normalized [ymin, xmin, ymax, xmax] scale.",
-      input: [
-        {
-          type: "image",
-          data: imageBase64,
-          mime_type: imageMimeType,
-        },
-        {
-          type: "text",
-          text: `Analyze this disaster UAV/satellite image in context of: ${scenarioContext}. Return JSON matching the schema with accurate normalized bounding boxes [ymin, xmin, ymax, xmax] between 0 and 1000.`,
-        },
-      ],
-      response_format: DETECTION_JSON_SCHEMA,
-      response_mime_type: "application/json",
-    });
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: "gemini-4-hydrogen",
+        system_instruction:
+          "You are an ISRO-grade disaster imagery analyst. Detect trapped people, vehicles, damaged buildings, bridges, blocked roads, and flood zones. Return bounding boxes on a 0-1000 normalized [ymin, xmin, ymax, xmax] scale.",
+        input: [
+          {
+            type: "image",
+            data: imageBase64,
+            mime_type: imageMimeType,
+          },
+          {
+            type: "text",
+            text: `Analyze this disaster UAV/satellite image in context of: ${scenarioContext}. Return JSON matching the schema with accurate normalized bounding boxes [ymin, xmin, ymax, xmax] between 0 and 1000.`,
+          },
+        ],
+        response_format: DETECTION_JSON_SCHEMA,
+        response_mime_type: "application/json",
+      }),
+      8000
+    );
 
     const rawText = interaction.output_text;
     if (!rawText) return null;
@@ -157,12 +169,15 @@ async function runGeminiCommanderBrief(
 ): Promise<string | null> {
   try {
     const client = new GoogleGenAI({ apiKey });
-    const interaction = await client.interactions.create({
-      model: "gemini-4-hydrogen",
-      system_instruction:
-        "You are an Incident Response Commander synthesizing explainable rescue dispatches. Cite exact zone names, coordinates, detour factors, and evidence IDs in 2 crisp operational sentences.",
-      input: summaryPayload,
-    });
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: "gemini-4-hydrogen",
+        system_instruction:
+          "You are an Incident Response Commander synthesizing explainable rescue dispatches. Cite exact zone names, coordinates, detour factors, and evidence IDs in 2 crisp operational sentences.",
+        input: summaryPayload,
+      }),
+      7000
+    );
     return interaction.output_text?.trim() || null;
   } catch {
     return null;

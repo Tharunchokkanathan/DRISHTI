@@ -391,9 +391,15 @@ export function computePriorityDispatchPlans(
       `Priority Score ${rawScore}/100 (${priorityTier}) driven by human exposure + severity (${baseSeverity}) + access penalty (${isolationBonus}).`,
     ].join(" ");
 
+    const sectorTitle = nearestNode
+      ? nearestNode.name.endsWith("Sector")
+        ? nearestNode.name
+        : `${nearestNode.name} Sector`
+      : `Impact Sector ${idx + 1}`;
+
     return {
       zoneId: `zone-${idx + 1}`,
-      zoneName: nearestNode ? `${nearestNode.name} Sector` : `Impact Sector ${idx + 1}`,
+      zoneName: sectorTitle,
       priorityRank: idx + 1,
       priorityTier,
       priorityScore: rawScore,
