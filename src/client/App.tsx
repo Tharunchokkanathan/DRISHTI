@@ -522,56 +522,10 @@ export function App() {
               </p>
             </div>
           </div>
-
           <div className="header-controls">
-            <label htmlFor="scenario-select" className="sr-only">
-              Select disaster scenario
-            </label>
-            <select
-              id="scenario-select"
-              className="select-field"
-              value={scenarioId}
-              onChange={(e) => handleSelectScenario(e.target.value)}
-            >
-              {SCENARIO_PRESETS.map((sc) => (
-                <option key={sc.id} value={sc.id}>
-                  {sc.name} ({sc.disasterType})
-                </option>
-              ))}
-            </select>
-
-            <span
-              className={`status-pill mono-telemetry ${
-                mission.accuracyReport.passesTarget
-                  ? "status-pill--verified"
-                  : "status-pill--critical"
-              }`}
-            >
-              MPE {mission.accuracyReport.meanPositionalErrorM}m{" "}
-              {mission.accuracyReport.passesTarget ? "<= 10m" : "> 10m"}
+            <span className="status-pill status-pill--verified mono-telemetry">
+              {activeScenario.region}
             </span>
-
-            <button
-              type="button"
-              className={`btn${liveFlight ? " btn-primary" : ""}`}
-              aria-pressed={liveFlight}
-              onClick={() => setLiveFlight((v) => !v)}
-            >
-              {liveFlight ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-              {liveFlight ? `Live UAV (${flightStep})` : "Live UAV"}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={isAnalyzing}
-              onClick={() =>
-                void runServerMissionAnalysis(scenarioId, telemetry, blockedEdgeIds)
-              }
-            >
-              <Activity size={15} aria-hidden="true" />
-              {isAnalyzing ? "Running Agents..." : "Run 5-Agent Triage"}
-            </button>
           </div>
         </div>
       </header>
@@ -727,6 +681,67 @@ export function App() {
                 onInjectSosAtCoord={handleInjectSosAtCoord}
                 theme={theme}
               />
+
+              <div className="map-command-bar" role="region" aria-label="Scenario and agent mission controls">
+                <div className="map-command-group">
+                  <div className="map-command-field">
+                    <label htmlFor="scenario-select" className="map-command-label">
+                      Active Flood Corridor
+                    </label>
+                    <select
+                      id="scenario-select"
+                      className="select-field"
+                      value={scenarioId}
+                      onChange={(e) => handleSelectScenario(e.target.value)}
+                    >
+                      {SCENARIO_PRESETS.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name} ({sc.disasterType})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <span
+                    className={`status-pill mono-telemetry ${
+                      mission.accuracyReport.passesTarget
+                        ? "status-pill--verified"
+                        : "status-pill--critical"
+                    }`}
+                  >
+                    MPE {mission.accuracyReport.meanPositionalErrorM}m{" "}
+                    {mission.accuracyReport.passesTarget ? "<= 10m" : "> 10m"}
+                  </span>
+                </div>
+
+                <div className="map-command-group">
+                  <button
+                    type="button"
+                    className={`btn${liveFlight ? " btn-primary" : ""}`}
+                    aria-pressed={liveFlight}
+                    onClick={() => setLiveFlight((v) => !v)}
+                  >
+                    {liveFlight ? (
+                      <Pause size={15} aria-hidden="true" />
+                    ) : (
+                      <Play size={15} aria-hidden="true" />
+                    )}
+                    {liveFlight ? `Live UAV (${flightStep})` : "Live UAV"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isAnalyzing}
+                    onClick={() =>
+                      void runServerMissionAnalysis(scenarioId, telemetry, blockedEdgeIds)
+                    }
+                  >
+                    <Activity size={15} aria-hidden="true" />
+                    {isAnalyzing ? "Running Agents..." : "Run 5-Agent Triage"}
+                  </button>
+                </div>
+              </div>
 
               <div className="panel-body">
                 <div className="telemetry-label">
