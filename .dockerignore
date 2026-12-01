@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.env
+.env.*
+coverage
+.impeccable/mocks
+.impeccable/questions
+.impeccable/review
+tests

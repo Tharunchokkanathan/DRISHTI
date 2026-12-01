@@ -1,0 +1,289 @@
+/* ==========================================================================
+   Floating Glassmorphism Dock (Nourish Network Pattern)
+   ========================================================================== */
+
+.has-floating-dock {
+  padding-bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+}
+
+.bottom-nav {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+
+.bottom-dock-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  pointer-events: none;
+  animation: slideUpDock 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bottom-nav-container {
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+  padding: 0.6rem 1.35rem;
+  border-radius: 100px;
+  background: rgba(10, 24, 18, 0.58);
+  backdrop-filter: blur(36px) saturate(220%) contrast(105%);
+  -webkit-backdrop-filter: blur(36px) saturate(220%) contrast(105%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 24px 60px -8px rgba(0, 0, 0, 0.55),
+    0 8px 24px -4px rgba(0, 0, 0, 0.32),
+    inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1.5px 1px 0 rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+}
+
+.dock-theme-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(10, 24, 18, 0.58);
+  backdrop-filter: blur(36px) saturate(220%) contrast(105%);
+  -webkit-backdrop-filter: blur(36px) saturate(220%) contrast(105%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--dock-accent);
+  box-shadow:
+    0 24px 60px -8px rgba(0, 0, 0, 0.55),
+    0 8px 24px -4px rgba(0, 0, 0, 0.32),
+    inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1.5px 1px 0 rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  pointer-events: auto;
+  flex-shrink: 0;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.dock-theme-btn:hover {
+  transform: translateY(-3px) scale(1.06);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--dock-accent);
+  box-shadow:
+    0 20px 44px -8px rgba(0, 0, 0, 0.5),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.55);
+}
+
+.dock-theme-btn:active {
+  transform: scale(0.94);
+}
+
+.dock-theme-btn svg {
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dock-theme-btn:hover svg {
+  transform: rotate(20deg) scale(1.08);
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  border-radius: 100px;
+  color: rgba(255, 255, 255, 0.86);
+  text-decoration: none;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.22s ease, background-color 0.22s ease;
+}
+
+.nav-item:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.nav-item svg {
+  width: 19px;
+  height: 19px;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nav-item:hover svg {
+  transform: translateY(-2px) scale(1.08);
+}
+
+.nav-item.active {
+  color: #34d399;
+}
+
+.nav-item.active::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  background: #34d399;
+  border-radius: 100px;
+}
+
+.nav-item:focus-visible,
+.dock-theme-btn:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: 2px;
+}
+
+.dock-badge {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  min-width: 17px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--dock-accent-strong);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Light theme surface */
+[data-theme="light"] .bottom-nav-container,
+[data-theme="light"] .dock-theme-btn {
+  background: rgba(250, 249, 245, 0.56);
+  backdrop-filter: blur(36px) saturate(220%) contrast(108%);
+  -webkit-backdrop-filter: blur(36px) saturate(220%) contrast(108%);
+  border: 1px solid rgba(24, 30, 36, 0.16);
+  box-shadow:
+    0 24px 50px -10px rgba(24, 30, 36, 0.18),
+    0 8px 20px -4px rgba(0, 0, 0, 0.08),
+    inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1.5px 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 0 18px rgba(255, 255, 255, 0.25);
+}
+
+[data-theme="light"] .dock-theme-btn {
+  color: var(--dock-accent-strong);
+}
+
+[data-theme="light"] .dock-theme-btn:hover {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: var(--dock-accent-strong);
+}
+
+[data-theme="light"] .nav-item {
+  color: rgba(24, 30, 36, 0.82);
+}
+
+[data-theme="light"] .nav-item:hover {
+  color: #181e24;
+  background: rgba(24, 30, 36, 0.07);
+}
+
+[data-theme="light"] .nav-item.active {
+  color: var(--dock-accent-strong);
+}
+
+[data-theme="light"] .nav-item.active::after {
+  background: var(--dock-accent-strong);
+}
+
+@keyframes slideUpDock {
+  from {
+    transform: translateY(32px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (max-width: 768px) {
+  .bottom-nav {
+    bottom: max(10px, env(safe-area-inset-bottom, 10px));
+    left: 0;
+    transform: none;
+    width: 100%;
+    max-width: 100vw;
+    display: flex;
+    justify-content: center;
+    padding: 0 8px;
+  }
+
+  .bottom-dock-wrapper {
+    gap: 6px;
+    width: calc(100% - 12px);
+    max-width: 448px;
+    justify-content: center;
+  }
+
+  .bottom-nav-container {
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+    padding: 6px 8px;
+    justify-content: space-evenly;
+    border-radius: 28px;
+  }
+
+  .dock-theme-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+  }
+
+  .nav-item {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 2px;
+    border-radius: 14px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .nav-item span {
+    font-size: 0.7rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 66px;
+    line-height: 1.15;
+  }
+}
+
+@media (max-width: 350px) {
+  .nav-item span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom-nav {
+    animation: none;
+  }
+
+  .dock-theme-btn,
+  .dock-theme-btn svg,
+  .nav-item,
+  .nav-item svg {
+    transition: none;
+  }
+
+  .dock-theme-btn:hover,
+  .dock-theme-btn:hover svg,
+  .nav-item:hover svg {
+    transform: none;
+  }
+}

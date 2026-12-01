@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#0B1216" />
+  <circle cx="930" cy="315" r="220" stroke="#0D7366" stroke-width="2" opacity="0.45" />
+  <circle cx="930" cy="315" r="140" stroke="#0D7366" stroke-width="2" stroke-dasharray="8 8" opacity="0.7" />
+  <circle cx="930" cy="315" r="14" fill="#C81E1E" />
+  <text x="84" y="250" fill="#EDF2F7" font-family="sans-serif" font-size="68" font-weight="700">DRISHTI-EO</text>
+  <text x="84" y="320" fill="#9FB0BF" font-family="sans-serif" font-size="30">Agentic Disaster Assessment &amp; Emergency Response System</text>
+  <text x="84" y="385" fill="#10B981" font-family="monospace" font-size="22">UAV 3D Georeferencing (MPE &lt;= 10m) | Optical + SAR + Hyperspectral | A* Rescue Routing</text>
+</svg>

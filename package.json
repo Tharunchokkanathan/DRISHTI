@@ -1,0 +1,44 @@
+{
+  "name": "drishti-eo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DRISHTI-EO: Agentic AI-Powered Disaster Assessment & Emergency Response System with 3D UAV Georeferencing, Multi-Temporal EO/SAR Fusion, Edge Video Analytics, and Blocked-Road Spatial Routing.",
+  "scripts": {
+    "dev:server": "tsx watch src/server/index.ts",
+    "dev:client": "vite",
+    "dev": "node scripts/dev.mjs",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run build:client && npm run build:server",
+    "start": "node dist/server/index.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.84.0",
+    "nmea-simple": "^3.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
