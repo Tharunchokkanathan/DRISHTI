@@ -251,14 +251,14 @@ body {
 }
 
 .btn-primary {
-  background: var(--status-verified);
-  border-color: var(--status-verified);
+  background: #3d4337;
+  border-color: #3d4337;
   color: #ffffff;
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  background: var(--status-verified);
+  filter: brightness(1.12);
+  background: #3d4337;
 }
 
 .status-pill {
