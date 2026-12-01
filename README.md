@@ -8,7 +8,7 @@
 ## 1. Chosen Vertical
 
 **Disaster Management & Earth Observation Response (ISRO Disaster Management Support Programme — DMSP Vertical).**  
-DRISHTI-EO serves **four specialized responder personas** — **NDRF Swift-Water Rescue**, **108 Trauma & Medical Dispatch**, **ISRO / UAV GIS Analysts**, and **District Incident Commanders** — responding to severe urban and coastal floods across Chennai (Adyar/Kotturpuram, Ennore Industrial Creek, and Velachery/Pallikaranai).
+DRISHTI-EO serves **four specialized responder personas** — **NDRF Swift-Water Rescue**, **108 Trauma & Medical Dispatch**, **ISRO / UAV GIS Analysts**, and **District Incident Commanders** — across multi-hazard corridors covering **Urban Floods (Adyar/Kotturpuram), Coastal Cyclone Surge (Ennore Creek), Flash Floods (Velachery/Pallikaranai), and Seismic Structural Collapse (Guindy Industrial Fault Zone)**.
 
 ---
 
@@ -26,8 +26,8 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
 4. **Real 2015 Chennai Flood + Live Open-Meteo Hydrology (`src/core/chennaiFlood2015.ts`):**
    - Integrates verified **Nov 28 – Dec 6, 2015** GloFAS river discharge (`11.05 m³/s` → `269.40 m³/s` peak on Dec 2) and ERA5 rainfall alongside IMD Tambaram (~494 mm) / Chembarambakkam (~29,000 cusecs) milestones, plus live Open-Meteo Weather & Flood API telemetry (`GET /api/env/chennai`).
    - Discharge thresholds automatically trip submerged bridges/subways (`deriveBlockedEdgesFromDischarge`) and recompute rescue detours.
-5. **Flood-Aware A\* Spatial Routing & Priority Scoring (`src/core/spatialRouting.ts`):**
-   - Clusters detections within 220 m, runs shortest-path A\* over the road network avoiding flooded segments, computes detour factors (or falls back to boat/airlift vectors when isolated), and ranks zones (`P1-CRITICAL`, `P2-URGENT`, `P3-MONITOR`).
+5. **Flood-Aware A\* Spatial Routing & Constrained Fleet Allocation (`src/core/spatialRouting.ts`):**
+   - Clusters detections within 220 m, runs shortest-path A\* over the road network avoiding flooded/collapsed segments, computes detour factors (or falls back to boat/airlift vectors when isolated), tracks finite fleet inventory (`rescueBoats`, `ambulances`, `ndrfTeams`, `medicalKits`, `uavRelayUnits` remaining vs total), and ranks zones (`P1-CRITICAL`, `P2-URGENT`, `P3-MONITOR`).
 
 ---
 
@@ -52,7 +52,7 @@ Rather than wrapping a static prompt around hardcoded mock text, DRISHTI-EO deco
    Agent 5: Context Responder Commander  (Persona Verdict GO/CAUTION/REROUTE + GeoJSON / CSV / WebM)
 ```
 
-- **Modular Frontend (`src/client/`):** React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`), clean controller hook (`useMissionController.ts`), `ErrorBoundary`, and accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive views (`Mission`, `EO / SAR`, `Edge UAV`, `Georef 10m`, `Agents`).
+- **Modular Frontend (`src/client/`):** Zero inline styles, strict `oxlint` (`typescript + react + jsx-a11y + react-hooks`), React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`), composable hooks (`useMissionController.ts`, `useLiveUavFlight.ts`, `useHydrologyReplay.ts`), `ErrorBoundary`, and accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive views (`Mission`, `EO / SAR`, `Edge UAV`, `Georef 10m`, `Agents`).
 - **Hardened Backend (`src/server/` & `api/index.ts`):** Hono TypeScript API with shared deterministic mission pipeline (`src/core/missionBuilder.ts`) and Zod schema parser (`parseJsonBody`), deployed on **Vercel** (`getRequestListener`) and containerized for **Google Cloud Run** (`Dockerfile`, `PORT=8080`).
 
 ---

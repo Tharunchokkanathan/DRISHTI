@@ -121,21 +121,34 @@ describe("Hono API Security, Validation, and Multi-Agent Endpoints", () => {
     const scenariosRes = await app.request("/api/scenarios");
     expect(scenariosRes.status).toBe(200);
     const list = (await scenariosRes.json()) as {
-      scenarios: Array<{ id: string }>;
+      scenarios: Array<{ id: string; disasterType: string }>;
     };
-    expect(list.scenarios).toHaveLength(3);
+    expect(list.scenarios).toHaveLength(4);
+    expect(list.scenarios.some((s) => s.disasterType === "Earthquake")).toBe(true);
 
-    for (const sc of list.scenarios) {
-      const res = await app.request("/api/mission/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scenarioId: sc.id, useLiveGemini: false }),
-      });
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as {
-        edgeMetrics: { bandwidthSavedPct: number; fps: number };
-        dispatchPlans: Array<{ rationale: string; evidenceIds: string[] }>;
-      };
+    const responses = await Promise.all(
+      list.scenarios.map((sc) =>
+        app.request("/api/mission/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scenarioId: sc.id, useLiveGemini: false }),
+        })
+      )
+    );
+
+    const bodies = await Promise.all(
+      responses.map(async (res) => {
+        expect(res.status).toBe(200);
+        return (await res.json()) as {
+          edgeMetrics: { bandwidthSavedPct: number; fps: number };
+          resourcePool: { available: { rescueBoats: number }; remaining: { rescueBoats: number } };
+          dispatchPlans: Array<{ rationale: string; evidenceIds: string[] }>;
+        };
+      })
+    );
+
+    for (const body of bodies) {
+      expect(body.resourcePool.available.rescueBoats).toBeGreaterThan(0);
       expect(body.edgeMetrics.bandwidthSavedPct).toBeGreaterThan(50);
       expect(body.edgeMetrics.fps).toBeGreaterThan(15);
       expect(body.dispatchPlans[0].evidenceIds.length).toBeGreaterThan(0);

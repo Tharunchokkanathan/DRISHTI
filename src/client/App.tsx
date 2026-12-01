@@ -42,9 +42,9 @@ export function App() {
         Skip to mission workspace
       </a>
 
-      <div className="sr-only" aria-live="polite" role="status">
+      <output className="sr-only" aria-live="polite">
         {ctrl.liveStatus}
-      </div>
+      </output>
 
       <MissionHeader
         region={ctrl.activeScenario.region}
@@ -137,9 +137,8 @@ export function App() {
                   theme={ctrl.theme}
                 />
 
-                <div
+                <section
                   className="map-command-bar"
-                  role="region"
                   aria-label="Scenario and agent mission controls"
                 >
                   <div className="map-command-group">
@@ -204,7 +203,7 @@ export function App() {
                       {ctrl.isAnalyzing ? "Running Agents..." : "Run 5-Agent Triage"}
                     </button>
                   </div>
-                </div>
+                </section>
 
                 <div className="panel-body">
                   <div className="telemetry-label">
@@ -235,6 +234,7 @@ export function App() {
 
               <PriorityDispatchBoard
                 dispatchPlans={ctrl.mission.dispatchPlans}
+                resourcePool={ctrl.mission.resourcePool}
                 detections={ctrl.mission.detections}
                 selectedDetectionId={ctrl.selectedDetectionId}
                 onSelectDetection={ctrl.setSelectedDetectionId}

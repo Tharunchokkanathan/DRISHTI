@@ -13,7 +13,7 @@
     "build": "npm run build:client && npm run build:server",
     "start": "node dist/server/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "lint": "oxlint src api tests",
+    "lint": "oxlint -c .oxlintrc.json src api tests",
     "test": "vitest run",
     "test:watch": "vitest"
   },

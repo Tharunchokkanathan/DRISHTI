@@ -145,7 +145,7 @@ export function EoCompareLab({
     ctx.moveTo(splitX, 0);
     ctx.lineTo(splitX, h);
     ctx.stroke();
-  }, [scenario, detections, splitPct, layerMode, selectedDetectionId]);
+  }, [detections, splitPct, layerMode, selectedDetectionId]);
 
   return (
     <section className="panel" aria-labelledby="eo-compare-heading">
@@ -182,7 +182,7 @@ export function EoCompareLab({
       </div>
 
       <div className="panel-body">
-        <div className="telemetry-strip" style={{ marginBottom: 14 }}>
+        <div className="telemetry-strip telemetry-strip--spaced">
           <div className="telemetry-cell">
             <div className="telemetry-label">SAR Cloud-Penetrating Inundation</div>
             <div className="telemetry-value mono-telemetry">
@@ -205,7 +205,6 @@ export function EoCompareLab({
           ref={canvasRef}
           width={860}
           height={390}
-          role="img"
           className="canvas-stage"
           aria-label="Split screen pre-disaster optical versus post-disaster SAR and hyperspectral satellite view"
         />

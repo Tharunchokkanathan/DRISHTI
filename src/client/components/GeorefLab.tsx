@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { RotateCcw, AlertTriangle, CheckCircle2, Satellite } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, RotateCcw, Satellite } from "lucide-react";
 import {
   buildNavicGgaSentence,
   parseNavicNmea,
@@ -22,6 +22,7 @@ interface GeorefLabProps {
   onSimulateDrift: () => void;
 }
 
+/** Interactive 3D pinhole photogrammetry calibration & <=10m GCP error inspector + NavIC decoder. */
 export function GeorefLab({
   telemetry,
   accuracyReport,
@@ -29,46 +30,33 @@ export function GeorefLab({
   onResetTelemetry,
   onSimulateDrift,
 }: GeorefLabProps) {
-  const [nmeaInput, setNmeaInput] = useState<string>(() =>
-    buildNavicGgaSentence({
-      lat: telemetry.gnss.lat,
-      lon: telemetry.gnss.lon,
-      altitudeM: telemetry.gnss.altitudeAGL_m,
-      hdop: Number(((telemetry.gnss.horizontalAccuracyM ?? 1.6) / 1.45).toFixed(2)),
-      timestampIso: telemetry.timestampIso,
-    })
-  );
-  const [navicSummary, setNavicSummary] = useState<NavicTelemetrySummary | null>(() => {
-    try {
-      return parseNavicNmea(
-        buildNavicGgaSentence({
-          lat: telemetry.gnss.lat,
-          lon: telemetry.gnss.lon,
-          altitudeM: telemetry.gnss.altitudeAGL_m,
-        })
-      );
-    } catch {
-      return null;
-    }
+  const autoSentence = buildNavicGgaSentence({
+    lat: telemetry.gnss.lat,
+    lon: telemetry.gnss.lon,
+    altitudeM: telemetry.gnss.altitudeAGL_m,
+    hdop: Number(((telemetry.gnss.horizontalAccuracyM ?? 1.6) / 1.45).toFixed(2)),
+    timestampIso: telemetry.timestampIso,
   });
+
+  const [manualOverride, setManualOverride] = useState<{
+    sourceTimestamp: string;
+    sentence: string;
+    summary: NavicTelemetrySummary | null;
+  } | null>(null);
   const [nmeaError, setNmeaError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const freshSentence = buildNavicGgaSentence({
-      lat: telemetry.gnss.lat,
-      lon: telemetry.gnss.lon,
-      altitudeM: telemetry.gnss.altitudeAGL_m,
-      hdop: Number(((telemetry.gnss.horizontalAccuracyM ?? 1.6) / 1.45).toFixed(2)),
-      timestampIso: telemetry.timestampIso,
-    });
-    setNmeaInput(freshSentence);
+  const isOverrideCurrent = manualOverride?.sourceTimestamp === telemetry.timestampIso;
+  const nmeaInput = isOverrideCurrent ? manualOverride.sentence : autoSentence;
+  let navicSummary: NavicTelemetrySummary | null = isOverrideCurrent
+    ? manualOverride.summary
+    : null;
+  if (!isOverrideCurrent) {
     try {
-      setNavicSummary(parseNavicNmea(freshSentence));
-      setNmeaError(null);
+      navicSummary = parseNavicNmea(autoSentence);
     } catch {
-      // ignore
+      navicSummary = null;
     }
-  }, [telemetry.gnss.lat, telemetry.gnss.lon, telemetry.gnss.altitudeAGL_m, telemetry.gnss.horizontalAccuracyM, telemetry.timestampIso]);
+  }
 
   async function handleDecodeNmea() {
     setNmeaError(null);
@@ -80,24 +68,37 @@ export function GeorefLab({
       });
       if (res.ok) {
         const decoded = (await res.json()) as NavicTelemetrySummary;
-        setNavicSummary(decoded);
+        setManualOverride({
+          sourceTimestamp: telemetry.timestampIso,
+          sentence: nmeaInput,
+          summary: decoded,
+        });
         onUpdateTelemetry({ horizontalAccuracyM: decoded.modeledUncertaintyM });
         return;
       }
       const errBody = (await res.json()) as { error?: string };
       setNmeaError(errBody.error || "Invalid NMEA sentence");
-    } catch {
+    } catch (networkErr) {
       try {
         const localDecoded = parseNavicNmea(nmeaInput);
-        setNavicSummary(localDecoded);
+        setManualOverride({
+          sourceTimestamp: telemetry.timestampIso,
+          sentence: nmeaInput,
+          summary: localDecoded,
+        });
         onUpdateTelemetry({ horizontalAccuracyM: localDecoded.modeledUncertaintyM });
       } catch (err) {
         setNmeaError(
-          err instanceof Error ? err.message : "Failed to parse NMEA sentence"
+          err instanceof Error
+            ? err.message
+            : networkErr instanceof Error
+              ? networkErr.message
+              : "Failed to parse NMEA sentence"
         );
       }
     }
   }
+
   return (
     <section className="panel" aria-labelledby="georef-lab-heading">
       <div className="panel-header">
@@ -116,18 +117,17 @@ export function GeorefLab({
       </div>
 
       <div className="panel-body">
-        <div className="telemetry-strip" style={{ marginBottom: 16 }}>
+        <div className="telemetry-strip telemetry-strip--spaced">
           <div className="telemetry-cell">
             <div className="telemetry-label">Mean Positional Error (Target &le; 10m)</div>
             <div className="telemetry-value mono-telemetry">
               {accuracyReport.meanPositionalErrorM} m{" "}
               <span
-                className={`status-pill ${
+                className={`status-pill pill-inline ${
                   accuracyReport.passesTarget
                     ? "status-pill--verified"
                     : "status-pill--critical"
                 }`}
-                style={{ marginLeft: 8 }}
               >
                 {accuracyReport.passesTarget ? (
                   <CheckCircle2 size={14} aria-hidden="true" />
@@ -152,82 +152,92 @@ export function GeorefLab({
           </div>
         </div>
 
-        <div className="slider-grid" style={{ marginBottom: 20 }}>
-          <label className="slider-control">
+        <div className="slider-grid slider-grid--spaced">
+          <label className="slider-control" htmlFor="georef-alt-slider">
             <span>
               Altitude AGL:{" "}
               <strong className="mono-telemetry">{telemetry.gnss.altitudeAGL_m} m</strong>
             </span>
             <input
+              id="georef-alt-slider"
               type="range"
               min={40}
               max={300}
               value={telemetry.gnss.altitudeAGL_m}
+              aria-valuetext={`${telemetry.gnss.altitudeAGL_m} meters altitude above ground`}
               onChange={(e) =>
                 onUpdateTelemetry({ altitudeAGL_m: Number(e.target.value) })
               }
             />
           </label>
 
-          <label className="slider-control">
+          <label className="slider-control" htmlFor="georef-pitch-slider">
             <span>
               Camera Pitch:{" "}
               <strong className="mono-telemetry">{telemetry.orientation.pitchDeg}&deg;</strong>
             </span>
             <input
+              id="georef-pitch-slider"
               type="range"
               min={-90}
               max={-25}
               value={telemetry.orientation.pitchDeg}
+              aria-valuetext={`${telemetry.orientation.pitchDeg} degrees pitch`}
               onChange={(e) =>
                 onUpdateTelemetry({ pitchDeg: Number(e.target.value) })
               }
             />
           </label>
 
-          <label className="slider-control">
+          <label className="slider-control" htmlFor="georef-yaw-slider">
             <span>
               UAV Yaw Heading:{" "}
               <strong className="mono-telemetry">{telemetry.orientation.yawDeg}&deg;</strong>
             </span>
             <input
+              id="georef-yaw-slider"
               type="range"
               min={0}
               max={359}
               value={telemetry.orientation.yawDeg}
+              aria-valuetext={`${telemetry.orientation.yawDeg} degrees yaw heading`}
               onChange={(e) =>
                 onUpdateTelemetry({ yawDeg: Number(e.target.value) })
               }
             />
           </label>
 
-          <label className="slider-control">
+          <label className="slider-control" htmlFor="georef-roll-slider">
             <span>
               Gimbal Roll:{" "}
               <strong className="mono-telemetry">{telemetry.orientation.rollDeg}&deg;</strong>
             </span>
             <input
+              id="georef-roll-slider"
               type="range"
               min={-15}
               max={15}
               step={0.5}
               value={telemetry.orientation.rollDeg}
+              aria-valuetext={`${telemetry.orientation.rollDeg} degrees roll`}
               onChange={(e) =>
                 onUpdateTelemetry({ rollDeg: Number(e.target.value) })
               }
             />
           </label>
 
-          <label className="slider-control">
+          <label className="slider-control" htmlFor="georef-focal-slider">
             <span>
               Focal Length:{" "}
               <strong className="mono-telemetry">{telemetry.intrinsics.focalLengthMm} mm</strong>
             </span>
             <input
+              id="georef-focal-slider"
               type="range"
               min={14}
               max={50}
               value={telemetry.intrinsics.focalLengthMm}
+              aria-valuetext={`${telemetry.intrinsics.focalLengthMm} millimeters focal length`}
               onChange={(e) =>
                 onUpdateTelemetry({ focalLengthMm: Number(e.target.value) })
               }
@@ -235,24 +245,25 @@ export function GeorefLab({
           </label>
         </div>
 
-        <div style={{ overflowX: "auto" }}>
+        <div className="table-scroll">
           <table className="data-table">
+            <caption className="sr-only">
+              Ground Control Point positional error benchmark against 10-metre accuracy threshold
+            </caption>
             <thead>
               <tr>
-                <th>GCP Checkpoint</th>
-                <th>Pixel (u, v)</th>
-                <th>Estimated WGS84</th>
-                <th>Ground-Truth WGS84</th>
-                <th>Error (m)</th>
+                <th scope="col">GCP Checkpoint</th>
+                <th scope="col">GCP ID</th>
+                <th scope="col">Estimated WGS84</th>
+                <th scope="col">Ground-Truth WGS84</th>
+                <th scope="col">Error (m)</th>
               </tr>
             </thead>
             <tbody>
               {accuracyReport.samples.map((s) => (
                 <tr key={s.id}>
                   <td>{s.label}</td>
-                  <td className="mono-telemetry">
-                    {s.id}
-                  </td>
+                  <td className="mono-telemetry">{s.id}</td>
                   <td className="mono-telemetry">
                     {s.estimated.lat.toFixed(6)}, {s.estimated.lon.toFixed(6)}
                   </td>
@@ -276,15 +287,9 @@ export function GeorefLab({
           </table>
         </div>
 
-        <div
-          style={{
-            marginTop: 22,
-            paddingTop: 18,
-            borderTop: "1px solid var(--rule-hairline)",
-          }}
-        >
-          <div className="row-head" style={{ marginBottom: 10 }}>
-            <h3 className="panel-title" style={{ margin: 0 }}>
+        <div className="navic-section">
+          <div className="row-head status-banner">
+            <h3 className="panel-title panel-title--inline">
               <Satellite size={16} aria-hidden="true" />
               ISRO NavIC (IRNSS) NMEA Telemetry Decoder
             </h3>
@@ -293,17 +298,22 @@ export function GeorefLab({
             </span>
           </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+          <div className="navic-row">
             <label htmlFor="navic-nmea-input" className="sr-only">
               NavIC NMEA 0183 sentence
             </label>
             <input
               id="navic-nmea-input"
               type="text"
-              className="input-field mono-telemetry"
-              style={{ flex: "1 1 320px" }}
+              className="input-field mono-telemetry navic-input"
               value={nmeaInput}
-              onChange={(e) => setNmeaInput(e.target.value)}
+              onChange={(e) =>
+                setManualOverride({
+                  sourceTimestamp: telemetry.timestampIso,
+                  sentence: e.target.value,
+                  summary: navicSummary,
+                })
+              }
             />
             <button
               type="button"
@@ -315,13 +325,13 @@ export function GeorefLab({
           </div>
 
           {nmeaError && (
-            <p className="status-pill status-pill--critical" style={{ marginBottom: 10 }}>
+            <p className="status-pill status-pill--critical status-banner" role="alert">
               {nmeaError}
             </p>
           )}
 
           {navicSummary && (
-            <div className="telemetry-strip" style={{ marginBottom: 0 }}>
+            <div className="telemetry-strip telemetry-strip--compact">
               <div className="telemetry-cell">
                 <div className="telemetry-label">Constellation / Sentence</div>
                 <div className="telemetry-value">

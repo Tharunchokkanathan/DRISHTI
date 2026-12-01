@@ -341,6 +341,80 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       { id: "fac-v2", name: "Pallavaram Relief Hub", type: "ndrf_base", nodeId: "ndrf-pallavaram", coord: { lat: 12.9675, lon: 80.1891 }, capacityLabel: "5 Boats · 30 Responders" },
     ],
   },
+  {
+    id: "chennai-seismic-collapse",
+    name: "Guindy & Saidapet Seismic Collapse",
+    region: "Central Industrial Fault Zone",
+    disasterType: "Earthquake",
+    summary:
+      "Post-tremor structural pancake collapse at multi-storey workshop, damaged flyover ramp, and ruptured transit arterial.",
+    populationExposed: 7400,
+    sarInundationPct: 12.5,
+    hyperspectralAlert: "Silica dust & ruptured gas-line thermal anomaly along Guindy estate",
+    telemetry: adyarTelemetry,
+    detections: [
+      {
+        id: "det-eq-1",
+        objectClass: "building",
+        label: "Partially collapsed industrial wing",
+        confidence: 0.96,
+        bboxNorm: [250, 310, 440, 515],
+        severity: "catastrophic",
+        source: "uav_rgb",
+      },
+      {
+        id: "det-eq-2",
+        objectClass: "person",
+        label: "Trapped workers at stairwell void (4)",
+        confidence: 0.93,
+        bboxNorm: [340, 380, 410, 460],
+        severity: "catastrophic",
+        source: "uav_rgb",
+      },
+      {
+        id: "det-eq-3",
+        objectClass: "bridge",
+        label: "Kathipara ramp expansion joint shear",
+        confidence: 0.91,
+        bboxNorm: [580, 520, 725, 740],
+        severity: "major",
+        source: "optical_eo",
+      },
+      {
+        id: "det-eq-4",
+        objectClass: "vehicle",
+        label: "Crushed emergency van under masonry",
+        confidence: 0.89,
+        bboxNorm: [510, 290, 620, 430],
+        severity: "major",
+        source: "uav_rgb",
+      },
+    ],
+    groundControlPoints: [
+      buildGcp("gcp-q1", "Guindy Industrial Clock Tower", { lat: 13.0132, lon: 80.2419 }, adyarTelemetry, 1.4, -1.6),
+      buildGcp("gcp-q2", "Anna Flyover North Pier", { lat: 13.0129, lon: 80.2407 }, adyarTelemetry, -2.0, 1.9),
+      buildGcp("gcp-q3", "CIPET Campus Roof Marker", { lat: 13.0137, lon: 80.2423 }, adyarTelemetry, 0.9, 1.3),
+      buildGcp("gcp-q4", "Substation Concrete Pad", { lat: 13.0134, lon: 80.2414 }, adyarTelemetry, -1.5, -1.1),
+    ],
+    roadGraph: {
+      nodes: [
+        { id: "hosp-guindy", name: "Guindy Trauma Wing", coord: { lat: 13.0102, lon: 80.2321 } },
+        { id: "ndrf-ashok", name: "Ashok Nagar Heavy USAR", coord: { lat: 13.0218, lon: 80.2286 } },
+        { id: "junc-workshop", name: "Guindy Collapse Zone", coord: { lat: 13.0128, lon: 80.2413 } },
+        { id: "junc-ring", name: "Mount Road Detour Loop", coord: { lat: 13.0191, lon: 80.2475 } },
+      ],
+      edges: [
+        { id: "edge-eq-flyover", name: "Kathipara Flyover Ramp", from: "hosp-guindy", to: "junc-workshop", isBridgeOrUnderpass: true, initiallyBlocked: true },
+        { id: "edge-eq-hosp-ring", name: "Inner Ring East", from: "hosp-guindy", to: "junc-ring" },
+        { id: "edge-eq-ring-work", name: "Sardar Patel Arterial", from: "junc-ring", to: "junc-workshop" },
+        { id: "edge-eq-ndrf-ring", name: "Ashok Nagar Arterial", from: "ndrf-ashok", to: "junc-ring" },
+      ],
+    },
+    facilities: [
+      { id: "fac-q1", name: "Guindy Trauma Wing", type: "hospital", nodeId: "hosp-guindy", coord: { lat: 13.0102, lon: 80.2321 }, capacityLabel: "30 Beds · Trauma OT" },
+      { id: "fac-q2", name: "Ashok Nagar Heavy USAR", type: "ndrf_base", nodeId: "ndrf-ashok", coord: { lat: 13.0218, lon: 80.2286 }, capacityLabel: "USAR Cranes · Canine Team" },
+    ],
+  },
 ];
 
 export function getScenarioById(id: string): ScenarioPreset {

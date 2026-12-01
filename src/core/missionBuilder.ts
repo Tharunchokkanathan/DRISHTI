@@ -4,7 +4,10 @@ import {
   projectGroundToPixel,
 } from "./georef.js";
 import { getScenarioById } from "./scenarios.js";
-import { computePriorityDispatchPlans } from "./spatialRouting.js";
+import {
+  computePriorityDispatchPlans,
+  summarizeResourcePool,
+} from "./spatialRouting.js";
 import type {
   AgentTraceStep,
   GeorefAccuracyReport,
@@ -194,10 +197,12 @@ export function buildLocalMissionState(
     scenarioId: scenario.id,
     timestampIso: telemetry.timestampIso,
     aiEngine: "deterministic-fallback",
+    engineDetail: "Local deterministic geospatial & A* tool chain active",
     telemetry,
     detections,
     accuracyReport,
     dispatchPlans,
+    resourcePool: summarizeResourcePool(dispatchPlans),
     blockedEdgeIds,
     edgeMetrics: {
       hardwareProfile: "Jetson Orin Nano 8GB / Browser Edge Profile",

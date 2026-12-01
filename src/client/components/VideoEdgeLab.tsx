@@ -249,7 +249,7 @@ export function VideoEdgeLab({
       </div>
 
       <div className="panel-body">
-        <div className="telemetry-strip" style={{ marginBottom: 14 }}>
+        <div className="telemetry-strip telemetry-strip--spaced">
           <div className="telemetry-cell">
             <div className="telemetry-label">Edge Platform Target</div>
             <div className="telemetry-value">{edgeMetrics.hardwareProfile}</div>
@@ -267,9 +267,9 @@ export function VideoEdgeLab({
         </div>
 
         {uploadNotice && (
-          <p className="status-pill status-pill--verified" style={{ marginBottom: 12 }}>
+          <output className="status-pill status-pill--verified status-banner">
             {uploadNotice}
-          </p>
+          </output>
         )}
 
         <video ref={videoRef} className="sr-only" aria-hidden="true" muted playsInline />
@@ -278,13 +278,12 @@ export function VideoEdgeLab({
           ref={canvasRef}
           width={860}
           height={440}
-          role="img"
           className="canvas-stage"
           aria-label="Annotated UAV video stream with real-time bounding boxes and georeferenced coordinates"
         />
 
         {recordedUrl && (
-          <div style={{ marginTop: 12 }}>
+          <div className="download-row">
             <a
               href={recordedUrl}
               download="drishti-annotated-uav.webm"

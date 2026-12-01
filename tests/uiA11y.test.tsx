@@ -63,6 +63,7 @@ describe("DRISHTI-EO UI Accessibility & Component Semantics", () => {
         />
         <PriorityDispatchBoard
           dispatchPlans={mission.dispatchPlans}
+          resourcePool={mission.resourcePool}
           detections={mission.detections}
           selectedDetectionId={mission.detections[0]?.id ?? null}
           onSelectDetection={() => {}}

@@ -196,7 +196,7 @@ export interface ScenarioPreset {
   id: string;
   name: string;
   region: string;
-  disasterType: "Urban Flood" | "Coastal Cyclone & Surge" | "Flash Flood";
+  disasterType: "Urban Flood" | "Coastal Cyclone & Surge" | "Flash Flood" | "Earthquake";
   summary: string;
   populationExposed: number;
   sarInundationPct: number;
@@ -208,15 +208,23 @@ export interface ScenarioPreset {
   facilities: Facility[];
 }
 
+export interface ResourcePoolSummary {
+  available: ResourceAllocation;
+  dispatched: ResourceAllocation;
+  remaining: ResourceAllocation;
+}
+
 export interface MissionAnalysisResponse {
   missionId: string;
   scenarioId: string;
   timestampIso: string;
   aiEngine: "gemini-4-hydrogen" | "gemini-2.5-flash" | "deterministic-fallback";
+  engineDetail?: string;
   telemetry: UavTelemetry;
   detections: GeoreferencedDetection[];
   accuracyReport: GeorefAccuracyReport;
   dispatchPlans: PriorityDispatchPlan[];
+  resourcePool: ResourcePoolSummary;
   agentTrace: AgentTraceStep[];
   edgeMetrics: EdgePipelineMetrics;
   blockedEdgeIds: string[];

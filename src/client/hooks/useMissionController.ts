@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   evaluateResponderDecision,
 } from "../../core/contextAssistant.js";
 import {
   CHENNAI_2015_FLOOD_TIMELINE,
   deriveBlockedEdgesFromDischarge,
-  type FloodTimelinePoint,
-  type LiveEnvironmentSnapshot,
 } from "../../core/chennaiFlood2015.js";
 import { projectGroundToPixel } from "../../core/georef.js";
 import { buildLocalMissionState, mergeTelemetry } from "../../core/missionBuilder.js";
@@ -16,11 +14,12 @@ import type {
   GeoreferencedDetection,
   MissionAnalysisResponse,
   ResponderPersona,
-  ScenarioPreset,
   UavTelemetry,
   VehicleClearance,
 } from "../../core/types.js";
 import type { DockTab } from "../components/FloatingDock.js";
+import { useHydrologyReplay } from "./useHydrologyReplay.js";
+import { useLiveUavFlight } from "./useLiveUavFlight.js";
 
 export interface TelemetryPatch {
   altitudeAGL_m?: number;
@@ -31,61 +30,8 @@ export interface TelemetryPatch {
   horizontalAccuracyM?: number;
 }
 
-export interface MissionControllerState {
-  activeTab: DockTab;
-  setActiveTab: (tab: DockTab) => void;
-  theme: "light" | "dark";
-  toggleTheme: () => void;
-  scenarioId: string;
-  activeScenario: ScenarioPreset;
-  telemetry: UavTelemetry;
-  blockedEdgeIds: string[];
-  mission: MissionAnalysisResponse;
-  selectedDetectionId: string | null;
-  setSelectedDetectionId: (id: string | null) => void;
-  dropMode: boolean;
-  setDropMode: (updater: (prev: boolean) => boolean) => void;
-  liveFlight: boolean;
-  toggleLiveFlight: () => void;
-  flightStep: number;
-  envMode: "2015-replay" | "live-today";
-  replayIndex: number;
-  activeReplayPoint: FloodTimelinePoint;
-  liveEnv: LiveEnvironmentSnapshot | null;
-  effectiveDischarge: number;
-  effectiveCloudCover: number;
-  effectiveSarPct: number;
-  isAnalyzing: boolean;
-  liveStatus: string;
-  isUnknownRoute: boolean;
-  persona: ResponderPersona;
-  vehicleClearance: VehicleClearance;
-  assistantQuestion: string;
-  setAssistantQuestion: (q: string) => void;
-  assistantReply: AssistantRecommendation;
-  isAskingAssistant: boolean;
-  handleSelectScenario: (nextId: string) => void;
-  handleReplayChange: (nextIdx: number) => void;
-  handleSwitchEnvMode: (nextMode: "2015-replay" | "live-today") => void;
-  handleInjectSosAtCoord: (lat: number, lon: number) => void;
-  handleToggleRoadBlocked: (edgeId: string) => void;
-  handleTelemetryPatch: (patch: TelemetryPatch) => void;
-  handleResetTelemetry: () => void;
-  handleSimulateDrift: () => void;
-  handleExport: (kind: "geojson" | "csv") => Promise<void>;
-  handlePersonaChange: (nextPersona: ResponderPersona) => void;
-  handleVehicleChange: (nextVehicle: VehicleClearance) => void;
-  handleAskAssistant: (customQuestion?: string) => Promise<void>;
-  runServerMissionAnalysis: (
-    targetScenarioId: string,
-    targetTelemetry: UavTelemetry,
-    targetBlockedIds: string[],
-    extraImage?: { base64: string; mime: "image/jpeg" | "image/png" | "image/webp" }
-  ) => Promise<void>;
-}
-
-/** Central React hook orchestrating telemetry, 2015 hydrology replay, routing, and assistant context. */
-export function useMissionController(): MissionControllerState {
+/** Central React hook composing flight simulation, hydrology replay, spatial routing, and responder assistant state. */
+export function useMissionController() {
   const [activeTab, setActiveTab] = useState<DockTab>("mission");
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [scenarioId, setScenarioId] = useState<string>("adyar-surge");
@@ -107,17 +53,11 @@ export function useMissionController(): MissionControllerState {
     () => activeScenario.detections[0]?.id ?? null
   );
   const [dropMode, setDropMode] = useState(false);
-  const [liveFlight, setLiveFlight] = useState(false);
-  const [flightStep, setFlightStep] = useState(0);
-  const [envMode, setEnvMode] = useState<"2015-replay" | "live-today">("2015-replay");
-  const [replayIndex, setReplayIndex] = useState<number>(3);
-  const [liveEnv, setLiveEnv] = useState<LiveEnvironmentSnapshot | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string>(
     "DRISHTI-EO ready. 5-agent disaster assessment loaded."
   );
 
-  // Responder persona & tactical constraint context
   const [persona, setPersona] = useState<ResponderPersona>("ndrf_rescue");
   const [vehicleClearance, setVehicleClearance] = useState<VehicleClearance>("rescue_boat");
   const [assistantQuestion, setAssistantQuestion] = useState<string>(
@@ -127,8 +67,17 @@ export function useMissionController(): MissionControllerState {
     useState<AssistantRecommendation | null>(null);
   const [isAskingAssistant, setIsAskingAssistant] = useState(false);
 
-  const telemetryRef = useRef(telemetry);
-  telemetryRef.current = telemetry;
+  const hydrology = useHydrologyReplay(activeScenario);
+  const flight = useLiveUavFlight({
+    activeScenario,
+    telemetry,
+    onTickTelemetry: (nextTelemetry) => {
+      setTelemetry(nextTelemetry);
+      setMission(
+        buildLocalMissionState(scenarioId, nextTelemetry, blockedEdgeIds, customSosDetections, true)
+      );
+    },
+  });
 
   const isUnknownRoute =
     typeof window !== "undefined" &&
@@ -139,37 +88,6 @@ export function useMissionController(): MissionControllerState {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  useEffect(() => {
-    let active = true;
-    const { lat, lon } = activeScenario.telemetry.gnss;
-    fetch(`/api/env/chennai?lat=${lat}&lon=${lon}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { live?: LiveEnvironmentSnapshot } | null) => {
-        if (active && data?.live) setLiveEnv(data.live);
-      })
-      .catch(() => {
-        // Offline resilience keeps simulated replay active.
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeScenario]);
-
-  const activeReplayPoint =
-    CHENNAI_2015_FLOOD_TIMELINE[replayIndex] ?? CHENNAI_2015_FLOOD_TIMELINE[3];
-  const effectiveDischarge =
-    envMode === "2015-replay"
-      ? activeReplayPoint.glofasDischargeM3s
-      : (liveEnv?.riverDischargeM3s ?? 6.1);
-  const effectiveCloudCover =
-    envMode === "2015-replay"
-      ? activeReplayPoint.cloudCoverPct
-      : (liveEnv?.cloudCoverPct ?? 30);
-  const effectiveSarPct =
-    envMode === "2015-replay"
-      ? activeReplayPoint.sarInundationPct
-      : Number(Math.min(45, Math.max(4, effectiveDischarge * 0.45)).toFixed(1));
-
   const assistantReply = useMemo(() => {
     if (assistantOverrideReply) return assistantOverrideReply;
     return evaluateResponderDecision({
@@ -177,8 +95,8 @@ export function useMissionController(): MissionControllerState {
       persona,
       vehicleClearance,
       question: assistantQuestion,
-      riverDischargeM3s: effectiveDischarge,
-      cloudCoverPct: effectiveCloudCover,
+      riverDischargeM3s: hydrology.effectiveDischarge,
+      cloudCoverPct: hydrology.effectiveCloudCover,
       blockedEdgeIds,
       telemetry: mission.telemetry,
       detections: mission.detections,
@@ -191,51 +109,14 @@ export function useMissionController(): MissionControllerState {
     persona,
     vehicleClearance,
     assistantQuestion,
-    effectiveDischarge,
-    effectiveCloudCover,
+    hydrology.effectiveDischarge,
+    hydrology.effectiveCloudCover,
     blockedEdgeIds,
     mission.telemetry,
     mission.detections,
     mission.accuracyReport,
     mission.dispatchPlans,
   ]);
-
-  useEffect(() => {
-    if (!liveFlight) return;
-    const timer = window.setInterval(() => {
-      setFlightStep((prev) => {
-        const nextStep = prev + 1;
-        const base = activeScenario.telemetry;
-        const cur = telemetryRef.current;
-        const angle = nextStep * 0.25;
-        const nextTelemetry: UavTelemetry = {
-          ...cur,
-          timestampIso: new Date().toISOString(),
-          gnss: {
-            ...cur.gnss,
-            lat: Number((base.gnss.lat + Math.sin(angle) * 0.00045).toFixed(6)),
-            lon: Number((base.gnss.lon + Math.cos(angle) * 0.00045).toFixed(6)),
-          },
-          orientation: {
-            ...cur.orientation,
-            yawDeg: Math.round((base.orientation.yawDeg + Math.sin(angle) * 8 + 360) % 360),
-          },
-        };
-        setTelemetry(nextTelemetry);
-        setMission(
-          buildLocalMissionState(
-            scenarioId,
-            nextTelemetry,
-            blockedEdgeIds,
-            customSosDetections,
-            true
-          )
-        );
-        return nextStep;
-      });
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [liveFlight, activeScenario, scenarioId, blockedEdgeIds, customSosDetections]);
 
   const runServerMissionAnalysis = useCallback(
     async (
@@ -271,17 +152,18 @@ export function useMissionController(): MissionControllerState {
           );
           return;
         }
-      } catch {
-        // Fallback below preserves deterministic operations when offline.
+      } catch (err) {
+        setLiveStatus(
+          err instanceof Error
+            ? `Server unavailable (${err.message}); deterministic local triage computed.`
+            : "Local deterministic triage computed."
+        );
       } finally {
         setIsAnalyzing(false);
       }
 
       const fallback = buildLocalMissionState(targetScenarioId, targetTelemetry, targetBlockedIds);
       setMission(fallback);
-      setLiveStatus(
-        `Local deterministic triage updated. Mean positional error ${fallback.accuracyReport.meanPositionalErrorM} metres.`
-      );
     },
     []
   );
@@ -292,7 +174,7 @@ export function useMissionController(): MissionControllerState {
       .filter((e) => e.initiallyBlocked)
       .map((e) => e.id);
 
-    setLiveFlight(false);
+    flight.setLiveFlight(false);
     setDropMode(false);
     setCustomSosDetections([]);
     setAssistantOverrideReply(null);
@@ -305,7 +187,7 @@ export function useMissionController(): MissionControllerState {
   }
 
   function handleReplayChange(nextIdx: number) {
-    setReplayIndex(nextIdx);
+    hydrology.setReplayIndex(nextIdx);
     setAssistantOverrideReply(null);
     const point = CHENNAI_2015_FLOOD_TIMELINE[nextIdx] ?? CHENNAI_2015_FLOOD_TIMELINE[3];
     const autoBlocked = deriveBlockedEdgesFromDischarge(
@@ -314,7 +196,7 @@ export function useMissionController(): MissionControllerState {
     );
     setBlockedEdgeIds(autoBlocked);
     setMission(
-      buildLocalMissionState(scenarioId, telemetry, autoBlocked, customSosDetections, liveFlight)
+      buildLocalMissionState(scenarioId, telemetry, autoBlocked, customSosDetections, flight.liveFlight)
     );
     setLiveStatus(
       `2015 Flood Replay (${point.date}): Discharge ${point.glofasDischargeM3s} m3/s, ${autoBlocked.length} road(s) submerged.`
@@ -322,18 +204,18 @@ export function useMissionController(): MissionControllerState {
   }
 
   function handleSwitchEnvMode(nextMode: "2015-replay" | "live-today") {
-    setEnvMode(nextMode);
+    hydrology.setEnvMode(nextMode);
     setAssistantOverrideReply(null);
     if (nextMode === "live-today") {
-      const discharge = liveEnv?.riverDischargeM3s ?? 6.1;
+      const discharge = hydrology.liveEnv?.riverDischargeM3s ?? 6.1;
       const autoBlocked = deriveBlockedEdgesFromDischarge(activeScenario.roadGraph.edges, discharge);
       setBlockedEdgeIds(autoBlocked);
       setMission(
-        buildLocalMissionState(scenarioId, telemetry, autoBlocked, customSosDetections, liveFlight)
+        buildLocalMissionState(scenarioId, telemetry, autoBlocked, customSosDetections, flight.liveFlight)
       );
       setLiveStatus(`Switched to Live Chennai Open-Meteo Telemetry (${discharge} m3/s discharge).`);
     } else {
-      handleReplayChange(replayIndex);
+      handleReplayChange(hydrology.replayIndex);
     }
   }
 
@@ -413,16 +295,6 @@ export function useMissionController(): MissionControllerState {
     URL.revokeObjectURL(url);
   }
 
-  function handlePersonaChange(nextPersona: ResponderPersona) {
-    setPersona(nextPersona);
-    setAssistantOverrideReply(null);
-  }
-
-  function handleVehicleChange(nextVehicle: VehicleClearance) {
-    setVehicleClearance(nextVehicle);
-    setAssistantOverrideReply(null);
-  }
-
   async function handleAskAssistant(customQuestion?: string) {
     const questionText = (customQuestion ?? assistantQuestion).trim();
     if (!questionText) return;
@@ -437,8 +309,8 @@ export function useMissionController(): MissionControllerState {
           persona,
           vehicleClearance,
           question: questionText,
-          riverDischargeM3s: effectiveDischarge,
-          cloudCoverPct: effectiveCloudCover,
+          riverDischargeM3s: hydrology.effectiveDischarge,
+          cloudCoverPct: hydrology.effectiveCloudCover,
           blockedEdgeIds,
           telemetryOverride: {
             gnss: telemetry.gnss,
@@ -452,8 +324,12 @@ export function useMissionController(): MissionControllerState {
         setAssistantOverrideReply(reply);
         setLiveStatus(`Assistant verdict (${reply.verdictBadge}): ${reply.headline}`);
       }
-    } catch {
-      // Derived memoized deterministic reply handles offline queries smoothly.
+    } catch (err) {
+      setLiveStatus(
+        err instanceof Error
+          ? `Assistant local rule engine active (${err.message})`
+          : "Assistant local rule engine active."
+      );
     } finally {
       setIsAskingAssistant(false);
     }
@@ -473,18 +349,18 @@ export function useMissionController(): MissionControllerState {
     setSelectedDetectionId,
     dropMode,
     setDropMode,
-    liveFlight,
-    toggleLiveFlight: () => setLiveFlight((v) => !v),
-    flightStep,
-    envMode,
-    replayIndex,
-    activeReplayPoint,
-    liveEnv,
-    effectiveDischarge,
-    effectiveCloudCover,
-    effectiveSarPct,
+    liveFlight: flight.liveFlight,
+    toggleLiveFlight: flight.toggleLiveFlight,
+    flightStep: flight.flightStep,
+    envMode: hydrology.envMode,
+    replayIndex: hydrology.replayIndex,
+    activeReplayPoint: hydrology.activeReplayPoint,
+    liveEnv: hydrology.liveEnv,
+    effectiveDischarge: hydrology.effectiveDischarge,
+    effectiveCloudCover: hydrology.effectiveCloudCover,
+    effectiveSarPct: hydrology.effectiveSarPct,
     isAnalyzing,
-    liveStatus,
+    liveStatus: hydrology.envNotice ? `${liveStatus} (${hydrology.envNotice})` : liveStatus,
     isUnknownRoute,
     persona,
     vehicleClearance,
@@ -499,7 +375,7 @@ export function useMissionController(): MissionControllerState {
     handleToggleRoadBlocked,
     handleTelemetryPatch,
     handleResetTelemetry: () => {
-      setLiveFlight(false);
+      flight.setLiveFlight(false);
       handleTelemetryPatch({
         altitudeAGL_m: activeScenario.telemetry.gnss.altitudeAGL_m,
         yawDeg: activeScenario.telemetry.orientation.yawDeg,
@@ -510,7 +386,7 @@ export function useMissionController(): MissionControllerState {
       });
     },
     handleSimulateDrift: () => {
-      setLiveFlight(false);
+      flight.setLiveFlight(false);
       handleTelemetryPatch({
         yawDeg: (telemetry.orientation.yawDeg + 22) % 360,
         pitchDeg: -34,
@@ -518,8 +394,14 @@ export function useMissionController(): MissionControllerState {
       });
     },
     handleExport,
-    handlePersonaChange,
-    handleVehicleChange,
+    handlePersonaChange: (next: ResponderPersona) => {
+      setPersona(next);
+      setAssistantOverrideReply(null);
+    },
+    handleVehicleChange: (next: VehicleClearance) => {
+      setVehicleClearance(next);
+      setAssistantOverrideReply(null);
+    },
     handleAskAssistant,
     runServerMissionAnalysis,
   };

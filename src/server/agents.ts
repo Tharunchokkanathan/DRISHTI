@@ -7,7 +7,10 @@ import {
   type TelemetryOverridePatch,
 } from "../core/missionBuilder.js";
 import { getScenarioById } from "../core/scenarios.js";
-import { computePriorityDispatchPlans } from "../core/spatialRouting.js";
+import {
+  computePriorityDispatchPlans,
+  summarizeResourcePool,
+} from "../core/spatialRouting.js";
 import type {
   AssistantContextInput,
   AssistantRecommendation,
@@ -102,28 +105,22 @@ function normalizeDetections(list: RawDetection[]): RawDetection[] {
   }));
 }
 
+function sanitizeGeminiFailure(err: unknown): string {
+  const msg = err instanceof Error ? err.message : "unknown Gemini API error";
+  if (/timeout/i.test(msg)) return "Gemini request timed out; deterministic fallback used";
+  if (/403|401|permission|key/i.test(msg)) return "Gemini key unauthorized or project unlinked; fallback active";
+  if (/429|quota|resource/i.test(msg)) return "Gemini quota exceeded; fallback active";
+  if (/404|not found/i.test(msg)) return "Requested Gemini preview model unavailable; fallback active";
+  return "Gemini API unavailable; deterministic fallback active";
+}
+
 async function runGeminiTextPrompt(
   apiKey: string,
   systemInstruction: string,
   userPrompt: string
-): Promise<{ text: string; model: GeminiEngineModel } | null> {
+): Promise<{ text: string; model: GeminiEngineModel } | { errorDetail: string }> {
   const client = new GoogleGenAI({ apiKey });
-
-  // Fast check against Gemini Interactions API first, then standard GenerateContent fallback.
-  try {
-    const interaction = await withTimeout(
-      client.interactions.create({
-        model: "gemini-4-hydrogen",
-        system_instruction: systemInstruction,
-        input: userPrompt,
-      }),
-      3200
-    );
-    const out = interaction.output_text?.trim();
-    if (out) return { text: out, model: "gemini-4-hydrogen" };
-  } catch {
-    // Fall through to stable GenerateContent endpoint for standard AI Studio keys.
-  }
+  let lastError = "Gemini API unavailable";
 
   try {
     const resp = await withTimeout(
@@ -136,11 +133,26 @@ async function runGeminiTextPrompt(
     );
     const out = resp.text?.trim();
     if (out) return { text: out, model: "gemini-2.5-flash" };
-  } catch {
-    // Graceful deterministic fallback handled by caller.
+  } catch (err) {
+    lastError = sanitizeGeminiFailure(err);
   }
 
-  return null;
+  try {
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: "gemini-4-hydrogen",
+        system_instruction: systemInstruction,
+        input: userPrompt,
+      }),
+      3200
+    );
+    const out = interaction.output_text?.trim();
+    if (out) return { text: out, model: "gemini-4-hydrogen" };
+  } catch (err) {
+    lastError = sanitizeGeminiFailure(err);
+  }
+
+  return { errorDetail: lastError };
 }
 
 async function runGeminiPerception(
@@ -148,35 +160,12 @@ async function runGeminiPerception(
   imageBase64: string,
   imageMimeType: "image/jpeg" | "image/png" | "image/webp",
   scenarioContext: string
-): Promise<{ detections: RawDetection[]; model: GeminiEngineModel } | null> {
+): Promise<{ detections: RawDetection[]; model: GeminiEngineModel } | { errorDetail: string }> {
   const client = new GoogleGenAI({ apiKey });
   const sysPrompt =
     "You are an ISRO-grade disaster imagery analyst. Detect trapped people, vehicles, damaged buildings, bridges, blocked roads, and flood zones on a 0-1000 normalized [ymin, xmin, ymax, xmax] scale.";
   const userText = `Analyze this disaster UAV/satellite image in context of: ${scenarioContext}. Return JSON matching the detections schema with normalized [ymin, xmin, ymax, xmax] coordinates.`;
-
-  try {
-    const interaction = await withTimeout(
-      client.interactions.create({
-        model: "gemini-4-hydrogen",
-        system_instruction: sysPrompt,
-        input: [
-          { type: "image", data: imageBase64, mime_type: imageMimeType },
-          { type: "text", text: userText },
-        ],
-        response_format: DETECTION_JSON_SCHEMA,
-        response_mime_type: "application/json",
-      }),
-      4500
-    );
-    if (interaction.output_text) {
-      const parsed = JSON.parse(interaction.output_text) as { detections?: RawDetection[] };
-      if (Array.isArray(parsed.detections) && parsed.detections.length > 0) {
-        return { detections: normalizeDetections(parsed.detections), model: "gemini-4-hydrogen" };
-      }
-    }
-  } catch {
-    // Fall through to Gemini 2.5 Flash vision JSON mode.
-  }
+  let lastError = "Gemini vision API unavailable";
 
   try {
     const resp = await withTimeout(
@@ -200,11 +189,35 @@ async function runGeminiPerception(
         return { detections: normalizeDetections(parsed.detections), model: "gemini-2.5-flash" };
       }
     }
-  } catch {
-    return null;
+  } catch (err) {
+    lastError = sanitizeGeminiFailure(err);
   }
 
-  return null;
+  try {
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: "gemini-4-hydrogen",
+        system_instruction: sysPrompt,
+        input: [
+          { type: "image", data: imageBase64, mime_type: imageMimeType },
+          { type: "text", text: userText },
+        ],
+        response_format: DETECTION_JSON_SCHEMA,
+        response_mime_type: "application/json",
+      }),
+      4200
+    );
+    if (interaction.output_text) {
+      const parsed = JSON.parse(interaction.output_text) as { detections?: RawDetection[] };
+      if (Array.isArray(parsed.detections) && parsed.detections.length > 0) {
+        return { detections: normalizeDetections(parsed.detections), model: "gemini-4-hydrogen" };
+      }
+    }
+  } catch (err) {
+    lastError = sanitizeGeminiFailure(err);
+  }
+
+  return { errorDetail: lastError };
 }
 
 /**
@@ -221,6 +234,9 @@ export async function runMissionAgents(
 
   const apiKey = hasConfiguredGeminiKey(input.useLiveGemini);
   let activeModel: GeminiEngineModel | null = null;
+  let engineDetail = apiKey
+    ? "Deterministic pipeline verified"
+    : "GEMINI_API_KEY not configured; deterministic pipeline active";
 
   const t1Start = performance.now();
   let rawDetections: RawDetection[] =
@@ -235,9 +251,12 @@ export async function runMissionAgents(
       input.imageMimeType,
       `${scenario.name} (${scenario.region})`
     );
-    if (visionResult) {
+    if ("detections" in visionResult) {
       rawDetections = visionResult.detections;
       activeModel = visionResult.model;
+      engineDetail = `Live multimodal vision active (${visionResult.model})`;
+    } else {
+      engineDetail = visionResult.errorDetail;
     }
   }
   const t1Duration = Math.max(1, Math.round(performance.now() - t1Start));
@@ -268,9 +287,12 @@ export async function runMissionAgents(
         accuracyMpeM: accuracyReport.meanPositionalErrorM,
       })
     );
-    if (brief) {
+    if ("text" in brief) {
       commanderNote = brief.text;
       activeModel = brief.model;
+      engineDetail = `Live tactical brief active (${brief.model})`;
+    } else {
+      engineDetail = brief.errorDetail;
     }
   }
   const t5Duration = Math.max(1, Math.round(performance.now() - t5Start));
@@ -316,10 +338,12 @@ export async function runMissionAgents(
     scenarioId: scenario.id,
     timestampIso: new Date().toISOString(),
     aiEngine: activeModel ?? "deterministic-fallback",
+    engineDetail,
     telemetry,
     detections: georefDetections,
     accuracyReport,
     dispatchPlans,
+    resourcePool: summarizeResourcePool(dispatchPlans),
     agentTrace,
     edgeMetrics,
     blockedEdgeIds,
@@ -350,7 +374,7 @@ export async function runAssistantCommander(
     })
   );
 
-  if (!geminiAnswer) {
+  if (!("text" in geminiAnswer)) {
     return baseDecision;
   }
 

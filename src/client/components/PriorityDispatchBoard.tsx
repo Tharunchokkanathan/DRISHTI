@@ -2,18 +2,21 @@ import { ShieldAlert } from "lucide-react";
 import type {
   GeoreferencedDetection,
   PriorityDispatchPlan,
+  ResourcePoolSummary,
 } from "../../core/types.js";
 
 interface PriorityDispatchBoardProps {
   dispatchPlans: PriorityDispatchPlan[];
+  resourcePool: ResourcePoolSummary;
   detections: GeoreferencedDetection[];
   selectedDetectionId: string | null;
   onSelectDetection: (id: string) => void;
 }
 
-/** Right-hand priority dispatch ranking and selectable georeferenced detection queue. */
+/** Right-hand constrained fleet pool, priority dispatch ranking, and selectable detections queue. */
 export function PriorityDispatchBoard({
   dispatchPlans,
+  resourcePool,
   detections,
   selectedDetectionId,
   onSelectDetection,
@@ -25,6 +28,10 @@ export function PriorityDispatchBoard({
           <ShieldAlert size={17} aria-hidden="true" />
           Priority Dispatch &amp; Detections
         </h2>
+        <span className="status-pill status-pill--verified mono-telemetry">
+          Pool: {resourcePool.remaining.rescueBoats}/{resourcePool.available.rescueBoats} Boats ·{" "}
+          {resourcePool.remaining.ambulances}/{resourcePool.available.ambulances} Amb
+        </span>
       </div>
 
       <div className="dispatch-list">
@@ -61,6 +68,7 @@ export function PriorityDispatchBoard({
               key={det.id}
               type="button"
               aria-pressed={active}
+              aria-label={`Select target ${det.label} (${det.objectClass})`}
               onClick={() => onSelectDetection(det.id)}
               className={`dispatch-row dispatch-btn${active ? " dispatch-row--active" : ""}`}
             >

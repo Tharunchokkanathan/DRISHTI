@@ -76,12 +76,13 @@ export function MissionMap({
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const lastFittedScenarioRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: [telemetry.gnss.lat, telemetry.gnss.lon],
+      center: [13.0124, 80.2412],
       zoom: 15,
       zoomControl: true,
     });
@@ -366,7 +367,8 @@ export function MissionMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || lastFittedScenarioRef.current === scenarioId) return;
+    lastFittedScenarioRef.current = scenarioId;
 
     const points: Array<[number, number]> = [
       [telemetry.gnss.lat, telemetry.gnss.lon],
@@ -376,14 +378,13 @@ export function MissionMap({
     if (points.length > 1) {
       map.fitBounds(points, { padding: [36, 36], maxZoom: 16 });
     }
-  }, [scenarioId]);
+  }, [scenarioId, telemetry.gnss.lat, telemetry.gnss.lon, detections, facilities]);
 
   return (
-    <div
-      ref={containerRef}
-      className="map-frame"
-      role="region"
+    <section
       aria-label="Georeferenced disaster detections, blocked roads, and accessible rescue routes map"
-    />
+    >
+      <div ref={containerRef} className="map-frame" />
+    </section>
   );
 }

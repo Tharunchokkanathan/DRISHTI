@@ -6,11 +6,53 @@ import type {
   GeoreferencedDetection,
   PriorityDispatchPlan,
   ResourceAllocation,
+  ResourcePoolSummary,
   RoadEdge,
   RoadGraph,
   RoadNode,
   RouteResult,
 } from "./types.js";
+
+/** Baseline regional emergency resource inventory available for mission assignment. */
+export const DEFAULT_RESOURCE_POOL: ResourceAllocation = {
+  rescueBoats: 6,
+  ambulances: 8,
+  ndrfTeams: 5,
+  medicalKits: 36,
+  uavRelayUnits: 3,
+};
+
+/** Summarize constrained fleet allocation against available regional pool capacity. */
+export function summarizeResourcePool(
+  plans: PriorityDispatchPlan[],
+  available: ResourceAllocation = DEFAULT_RESOURCE_POOL
+): ResourcePoolSummary {
+  const dispatched: ResourceAllocation = {
+    rescueBoats: 0,
+    ambulances: 0,
+    ndrfTeams: 0,
+    medicalKits: 0,
+    uavRelayUnits: 0,
+  };
+  for (const plan of plans) {
+    dispatched.rescueBoats += plan.resources.rescueBoats;
+    dispatched.ambulances += plan.resources.ambulances;
+    dispatched.ndrfTeams += plan.resources.ndrfTeams;
+    dispatched.medicalKits += plan.resources.medicalKits;
+    dispatched.uavRelayUnits += plan.resources.uavRelayUnits;
+  }
+  return {
+    available,
+    dispatched,
+    remaining: {
+      rescueBoats: Math.max(0, available.rescueBoats - dispatched.rescueBoats),
+      ambulances: Math.max(0, available.ambulances - dispatched.ambulances),
+      ndrfTeams: Math.max(0, available.ndrfTeams - dispatched.ndrfTeams),
+      medicalKits: Math.max(0, available.medicalKits - dispatched.medicalKits),
+      uavRelayUnits: Math.max(0, available.uavRelayUnits - dispatched.uavRelayUnits),
+    },
+  };
+}
 
 interface PathSearchOutput {
   reachable: boolean;
