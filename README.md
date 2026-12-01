@@ -1,179 +1,85 @@
-# DRISHTI-EO
+# DRISHTI-EO — Agentic AI Disaster Assessment & Emergency Response System
 
-**Agentic AI Disaster Assessment & Emergency Response Workbench**  
-*Aligned with ISRO's Disaster Management Support Programme (DMSP)*
-
-DRISHTI-EO unifies multi-temporal Earth Observation imagery (Pre/Post Optical, SAR inundation masks, Hyperspectral indices) with UAV video and NavIC-modeled telemetry. Instead of guessing locations in prose, it runs deterministic 3D pinhole photogrammetry (`MPE <= 10 m`), flood-aware `A*` spatial routing, and an inspectable 5-agent triage pipeline to produce actionable rescue dispatch plans, annotated `.webm` video, and RFC-7946 GeoJSON / formula-safe CSV exports.
+**Live Deployed Demo:** [https://drishti-ai-peach.vercel.app](https://drishti-ai-peach.vercel.app)  
+**Repository:** [https://github.com/Tharunchokkanathan/DRISHTI](https://github.com/Tharunchokkanathan/DRISHTI)
 
 ---
 
-## Key Capabilities
+## 1. Chosen Vertical
 
-- **3D UAV Photogrammetry Georeferencing (`src/core/georef.ts`):** Projects normalized pixel bounding boxes `(u, v)` with UAV GNSS, 3D gimbal orientation (`yaw, pitch, roll`), and pinhole camera intrinsics (`focalLengthMm`, `sensorWidthMm`, `sensorHeightMm`, `radialDistortionK1`) to WGS84 `(lat, lon)` coordinates, verified against Chennai Ground Control Points (`MPE <= 10 m`).
-- **NavIC (IRNSS) NMEA Telemetry Decoder (`src/core/navic.ts`):** Parses NavIC/GNSS NMEA 0183 sentences (`$GIGGA`, `$GNRMC`, `$GNGSA`) via `nmea-simple` to compute horizontal accuracy bounds (`HDOP`) and positional uncertainty radii.
-- **Chennai Benchmark Scenarios (`src/core/scenarios.ts`):** Built-in coastal and urban flood benchmarks covering **Adyar Bridge Corridor**, **Ennore Industrial Creek**, and **Velachery Basin**, alongside custom UAV image/video upload and interactive telemetry overrides.
-- **Open-Source Embedded Map & Offline Vector Fallback (`src/client/components/MissionMap.tsx`, `src/core/chennaiVector.ts`):** Uses Leaflet + OpenStreetMap tiles (zero API keys required) backed by a local Chennai vector layer so coastline, rivers, flood zones, and rescue corridors remain visible even offline.
-- **Multi-Temporal EO / SAR & Edge Video Labs (`EoCompareLab.tsx`, `VideoEdgeLab.tsx`):** Inspect Pre/Post Optical, cloud-penetrating SAR flood masks, and hyperspectral indices; run client-side edge keyframe filtering with `<canvas>` bounding-box overlays and `.webm` annotated video export.
-- **5-Agent Triage Pipeline (`src/server/agents.ts`):**
-  1. **Perception & EO Interpreter** (`@google/genai` with clean deterministic fallback when `GEMINI_API_KEY` is absent)
-  2. **3D Georeferencing & Accuracy Verifier**
-  3. **Multi-Temporal SAR Damage Analyst**
-  4. **Spatial Reasoning & Flood-Aware A* Router** (`src/core/spatialRouting.ts`)
-  5. **Explainable Response Commander**
-- **Standard Geospatial & Tabular Exports (`src/core/exports.ts`):** Generates RFC-7946 GeoJSON `FeatureCollection` and injection-safe CSV downloads.
+**Disaster Management & Earth Observation Response (ISRO Disaster Management Support Programme — DMSP Vertical).**  
+DRISHTI-EO serves **Emergency Incident Commanders, NDRF Rescue Coordinators, and UAV/GIS Analysts** responding to severe urban and coastal floods across Chennai (Adyar/Kotturpuram, Ennore Industrial Creek, and Velachery/Pallikaranai).
 
 ---
 
-## Architecture Overview
+## 2. Approach and Logic
+
+Rather than wrapping a single chat prompt around static mock text, DRISHTI-EO decouples **deterministic geospatial & photogrammetric math** from **multi-agent multimodal AI reasoning**:
+
+1. **3D Pinhole Camera Photogrammetry (`src/core/georef.ts`):**
+   - Converts normalized object bounding boxes `[ymin, xmin, ymax, xmax]` into pixel centers `(u, v)`, applies radial distortion correction (`k1`), rotates the optical ray through 3D gimbal Euler angles (`roll`, `pitch`, `yaw`), intersects the ground plane at UAV altitude (`AGL`), and converts metric East-North-Up (ENU) offsets to **WGS84 `(lat, lon)`** coordinates.
+   - Evaluates projected ground locations against known Ground Control Points (GCPs) in real time to verify **Mean Positional Error (MPE) ≤ 10.0 metres**.
+2. **ISRO NavIC (IRNSS) NMEA Telemetry Modeling (`src/core/navic.ts`):**
+   - Uses `nmea-simple` to encode and decode checksummed `$GIGGA` / `$GNRMC` / `$GNGSA` sentences, mapping HDOP and constellation talker IDs (`GI` = NavIC) into horizontal uncertainty bounds (`±m`).
+3. **Real 2015 Chennai Flood + Live Open-Meteo Hydrology (`src/core/chennaiFlood2015.ts`):**
+   - Integrates verified **Nov 28 – Dec 6, 2015** GloFAS river discharge (`11.05 m³/s` → `269.40 m³/s` peak on Dec 2) and ERA5 rainfall alongside IMD Tambaram (~494 mm) / Chembarambakkam (~29,000 cusecs) milestones, plus live Open-Meteo Weather & Flood API telemetry (`GET /api/env/chennai`).
+   - Discharge thresholds automatically trip submerged bridges/subways (`deriveBlockedEdgesFromDischarge`) and dynamically recompute rescue detours.
+4. **Flood-Aware A* Spatial Routing & Priority Scoring (`src/core/spatialRouting.ts`):**
+   - Clusters detections within 220 m, runs shortest-path A* over the road network avoiding flooded segments, computes detour factors (or falls back to boat/airlift vectors when cut off), and ranks zones (`P1-CRITICAL`, `P2-URGENT`, `P3-MONITOR`) using stranded population exposure, structural damage severity, and isolation penalties.
+
+---
+
+## 3. How the Solution Works
 
 ```text
-+-----------------------------------------------------------------------+
-|  Frontend (Vite + React + TypeScript + Leaflet + HTML <canvas>)       |
-|  - Synchronized Map, Georef Lab, EO/SAR Inspector & Edge Video Lab    |
-|  - Floating Glassmorphism Dock + Light/Dark Survey Theme (WCAG AA)    |
-+-----------------------------------+-----------------------------------+
-                                    | HTTPS / JSON (Zod-validated)
-                                    v
-+-----------------------------------------------------------------------+
-|  Backend (Hono on Node.js 22 — Port 8080)                             |
-|  - 5-Agent Pipeline (@google/genai + Deterministic Fallback)          |
-|  - 3D Pinhole Georeferencing | NavIC NMEA Parser | A* Road Router     |
-|  - Security Headers, CSP & 3 MB Payload Guard | GeoJSON / CSV Export  |
-|  - Zero External Database (Typed In-Memory Chennai GIS & Telemetry)   |
-+-----------------------------------------------------------------------+
+[UAV Frame/Video + Optical/SAR/Hyperspectral + Open-Meteo + NavIC $GIGGA]
+                                  │
+                                  ▼
+   Agent 1: Perception & EO Interpreter  (@google/genai · gemini-4-hydrogen)
+                                  │
+                                  ▼
+   Agent 2: 3D Georeferencing Tool       (Pinhole Ray Projection · MPE <= 10m)
+                                  │
+                                  ▼
+   Agent 3: Multi-Temporal SAR Analyst   (Optical Cloud Gate + SAR Inundation)
+                                  │
+                                  ▼
+   Agent 4: Spatial Reasoning & A*       (Flood-Blocked Detours & Facility ETA)
+                                  │
+                                  ▼
+   Agent 5: Explainable Commander        (Resource Orders + GeoJSON / CSV / WebM)
 ```
 
----
-
-## Tech Stack
-
-| Layer | Technology |
-| :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite, Leaflet, Lucide Icons, HTML5 `<canvas>` |
-| **Backend** | Hono (`@hono/node-server`), Zod, `@google/genai`, `nmea-simple` |
-| **Testing** | Vitest (unit & Hono API integration tests) |
-| **Container** | Multi-stage Alpine `Dockerfile` (`node:22-alpine`, `PORT 8080`) |
-| **Database** | None required (self-contained typed Chennai GIS & benchmark state) |
+- **Frontend (`src/client/`):** Built with React + Vite + Leaflet + OpenStreetMap + offline Chennai hydrological vector layers (`src/core/chennaiVector.ts`) and an accessible floating glassmorphism dock (`FloatingDock.tsx`) across 5 interactive tabs:
+  - **Mission:** Synchronized Leaflet map, live SOS pin drop, clickable flooded-road toggles, 2015/Live flood replay bar, and priority dispatch queue.
+  - **EO / SAR:** Multi-temporal swipe comparator (Pre-Disaster Optical vs SAR Radar & Hyperspectral).
+  - **Edge UAV:** Browser-side bounding-box video stream with FPS/bandwidth metrics, UAV image upload (`gemini-4-hydrogen`), and downloadable annotated `.webm` export.
+  - **Georef 10m:** Interactive altitude/yaw/pitch/roll/focal-length sliders, live GCP error table, and ISRO NavIC `$GIGGA` NMEA decoder.
+  - **Agents:** Inspectable 5-agent execution payloads and 1-click **RFC-7946 GeoJSON** and **injection-safe CSV** downloads.
+- **Backend (`src/server/` & `api/index.ts`):** Hono TypeScript API deployed cleanly on both **Vercel** (`getRequestListener`) and **Google Cloud Run** (`Dockerfile`, `PORT=8080`).
 
 ---
 
-## Project Structure
+## 4. Assumptions Made
 
-```text
-.
-├── src/
-│   ├── core/                  # Pure deterministic engines (shared core)
-│   │   ├── georef.ts          # 3D pinhole photogrammetry & MPE verification
-│   │   ├── navic.ts           # NavIC/GNSS NMEA 0183 parser
-│   │   ├── spatialRouting.ts  # Flood-aware A* routing & priority ranking
-│   │   ├── scenarios.ts       # Adyar, Ennore & Velachery benchmarks + GCPs
-│   │   ├── chennaiVector.ts   # Local offline Chennai vector fallback
-│   │   ├── exports.ts         # RFC-7946 GeoJSON & formula-safe CSV
-│   │   └── types.ts           # Shared TypeScript interfaces
-│   ├── server/                # Hono backend & 5-agent orchestrator
-│   │   ├── app.ts             # API routes, CSP, security headers & guards
-│   │   ├── agents.ts          # 5-agent pipeline (Gemini + fallback)
-│   │   ├── validation.ts      # Strict Zod request schemas
-│   │   └── index.ts           # Node server entry (PORT 8080)
-│   └── client/                # React + Vite tactical workbench UI
-│       ├── components/        # MissionMap, GeorefLab, EoCompareLab, VideoEdgeLab, AgentTracePanel, FloatingDock
-│       └── styles/            # Design tokens (Light/Dark) & dock styles
-├── tests/                     # Vitest test suite (georef, navic, routing, exports, api)
-├── public/                    # Static fonts & assets
-├── Dockerfile                 # Single-container Cloud Run build (PORT 8080)
-├── .env.example               # Environment variable template
-└── package.json
-```
+1. **Flat Local Ground Approximation:** 3D pinhole projection intersects a local horizontal ground plane at `altitudeAGL_m` rather than a full DEM terrain mesh (accurate within `< 2m` across flat coastal Chennai basins).
+2. **NavIC & Benchmark Scenarios:** Built-in Chennai flood corridors, GCPs, and `$GIGGA` NMEA sentences are explicitly labeled as **NavIC-modeled benchmark data** anchored to real Chennai coordinates and verified Dec 2015 Open-Meteo GloFAS/ERA5 hydrology.
+3. **Edge Inference Telemetry:** Browser `<canvas>` frame overlays model an embedded Jetson Orin Nano INT8 delta-keyframe triage budget; users can upload live UAV photos/videos for real-time tracking and `.webm` export.
+4. **Resilient AI Fallback:** When `GEMINI_API_KEY` is configured on the server, `gemini-4-hydrogen` handles multimodal vision perception and commander briefs (with an 8s timeout); if absent or rate-limited, deterministic tool fallbacks keep all 5 agents operational.
 
 ---
 
-## API Reference
+## 5. Verification, Security & Local Run
 
-All `/api/*` routes enforce `Zod` input validation, strict Content-Security-Policy and security headers, and a `3 MB` request payload limit.
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Service health check and Gemini key status (`geminiConfigured`) |
-| `GET` | `/api/scenarios` | Returns the 3 Chennai benchmark scenarios, road graphs, facilities, and GCPs |
-| `POST` | `/api/georef/evaluate` | Recomputes 3D georeferencing and GCP `MPE` with custom telemetry overrides |
-| `POST` | `/api/navic/parse` | Decodes a NavIC/GNSS NMEA sentence into coordinates, fix quality, and `HDOP` |
-| `POST` | `/api/mission/analyze` | Executes the 5-agent triage pipeline with dynamic road-blockage rerouting |
-| `POST` | `/api/export/geojson` | Exports georeferenced detections as an RFC-7946 `.geojson` file |
-| `POST` | `/api/export/csv` | Exports detections as a formula-injection-safe `.csv` file |
-
----
-
-## Quick Start (Local Development)
-
-**Prerequisites:** Node.js `>= 22.0.0`
-
-1. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-
-2. **Configure environment (optional):**
-   ```bash
-   cp .env.example .env
-   ```
-   Set `GEMINI_API_KEY` in `.env` to enable live multimodal Gemini analysis. If omitted, the 5-agent pipeline runs cleanly using its deterministic fallback mode. **Never commit `.env`.**
-
-3. **Run development servers (Vite + Hono):**
-   ```bash
-   npm run dev
-   ```
-
-4. **Build and run production bundle:**
-   ```bash
-   npm run build
-   npm start
-   ```
-   The server listens on `http://localhost:8080` by default (`PORT=8080`).
-
----
-
-## Testing & Verification
-
-Run type checking and the full **Vitest** suite (`tests/georef.test.ts`, `tests/navic.test.ts`, `tests/routing.test.ts`, `tests/exports.test.ts`, `tests/api.test.ts`):
+- **Tests (`vitest`):** 25 unit & API integration tests covering 3D georeferencing (`MPE <= 10m`), NavIC NMEA parsing, 2015 flood threshold tripping, blocked-road A* routing, RFC-7946 GeoJSON / CSV formula-injection neutralization, CSP/security headers, and Zod payload validation.
+- **Security:** `GEMINI_API_KEY` stored strictly in server env vars, 3 MB request body cap (`HTTP 413`), strict Zod validation (`HTTP 400`), `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and strict `Content-Security-Policy`.
 
 ```bash
+npm install
 npm run typecheck
 npm test
+npm run build
+npm run dev
 ```
 
-Verified suite coverage includes:
-- 3D camera-to-ground projection accuracy (`MPE <= 10 m`) across Ground Control Points
-- NavIC NMEA 0183 decoding and invalid-sentence rejection
-- Dynamic `A*` rescue route recalculation when road edges are blocked
-- RFC-7946 GeoJSON structure and CSV formula-injection neutralization
-- Hono API validation, security headers, and `413` oversized payload protection
-
----
-
-## Deployment (Google Cloud Run)
-
-The included multi-stage `Dockerfile` builds both the Vite frontend and Hono backend into a minimal `node:22-alpine` runtime listening on `PORT=8080`.
-
-```bash
-# Build container locally
-docker build -t drishti-eo .
-docker run -p 8080:8080 -e GEMINI_API_KEY=your_key_here drishti-eo
-```
-
-Deploy directly to **Google Cloud Run**:
-
-```bash
-gcloud run deploy drishti-eo \
-  --source . \
-  --port 8080 \
-  --allow-unauthenticated
-```
-
-*(Optionally pass `--set-env-vars GEMINI_API_KEY=...` or mount it via Cloud Run Secret Manager.)*
-
----
-
-## Accessibility & Security
-
-- **WCAG AA Compliance:** High-contrast Light (*Tactical Survey Daylight*) and Dark (*Night Reconnaissance EO*) palettes, semantic HTML landmarks, skip-to-content link, keyboard-accessible dock and controls, `aria-live="polite"` agent trace announcements, and `prefers-reduced-motion` support.
-- **Security Posture:** Zero hardcoded credentials, strict `Zod` schema validation on every endpoint, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and Content Security Policy headers.
+*(Copy `.env.example` to `.env` and set `GEMINI_API_KEY` locally for live Gemini calls.)*

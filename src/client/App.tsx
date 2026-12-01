@@ -11,6 +11,11 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import {
+  CHENNAI_2015_FLOOD_TIMELINE,
+  deriveBlockedEdgesFromDischarge,
+  type LiveEnvironmentSnapshot,
+} from "../core/chennaiFlood2015.js";
+import {
   evaluateGeorefAccuracy,
   georeferenceDetections,
   projectGroundToPixel,
@@ -173,6 +178,9 @@ export function App() {
   const [dropMode, setDropMode] = useState(false);
   const [liveFlight, setLiveFlight] = useState(false);
   const [flightStep, setFlightStep] = useState(0);
+  const [envMode, setEnvMode] = useState<"2015-replay" | "live-today">("2015-replay");
+  const [replayIndex, setReplayIndex] = useState<number>(3); // Default: 2015-12-01 surge
+  const [liveEnv, setLiveEnv] = useState<LiveEnvironmentSnapshot | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string>(
     "DRISHTI-EO ready. 5-agent disaster assessment loaded."
@@ -186,6 +194,80 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    let active = true;
+    const { lat, lon } = activeScenario.telemetry.gnss;
+    fetch(`/api/env/chennai?lat=${lat}&lon=${lon}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { live?: LiveEnvironmentSnapshot } | null) => {
+        if (active && data?.live) setLiveEnv(data.live);
+      })
+      .catch(() => {
+        // Offline resilience
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeScenario]);
+
+  const activeReplayPoint = CHENNAI_2015_FLOOD_TIMELINE[replayIndex] ?? CHENNAI_2015_FLOOD_TIMELINE[3];
+  const effectiveDischarge =
+    envMode === "2015-replay"
+      ? activeReplayPoint.glofasDischargeM3s
+      : (liveEnv?.riverDischargeM3s ?? 6.1);
+  const effectiveSarPct =
+    envMode === "2015-replay"
+      ? activeReplayPoint.sarInundationPct
+      : Number(Math.min(45, Math.max(4, effectiveDischarge * 0.45)).toFixed(1));
+
+  function handleReplayChange(nextIdx: number) {
+    setReplayIndex(nextIdx);
+    const point = CHENNAI_2015_FLOOD_TIMELINE[nextIdx];
+    const autoBlocked = deriveBlockedEdgesFromDischarge(
+      activeScenario.roadGraph.edges,
+      point.glofasDischargeM3s
+    );
+    setBlockedEdgeIds(autoBlocked);
+    setMission(
+      buildLocalMissionState(
+        scenarioId,
+        telemetry,
+        autoBlocked,
+        customSosDetections,
+        liveFlight
+      )
+    );
+    setLiveStatus(
+      `2015 Flood Replay (${point.date}): Discharge ${point.glofasDischargeM3s} m3/s, ${autoBlocked.length} road(s) submerged.`
+    );
+  }
+
+  function handleSwitchEnvMode(nextMode: "2015-replay" | "live-today") {
+    setEnvMode(nextMode);
+    if (nextMode === "live-today") {
+      const discharge = liveEnv?.riverDischargeM3s ?? 6.1;
+      const autoBlocked = deriveBlockedEdgesFromDischarge(
+        activeScenario.roadGraph.edges,
+        discharge
+      );
+      setBlockedEdgeIds(autoBlocked);
+      setMission(
+        buildLocalMissionState(
+          scenarioId,
+          telemetry,
+          autoBlocked,
+          customSosDetections,
+          liveFlight
+        )
+      );
+      setLiveStatus(
+        `Switched to Live Chennai Open-Meteo Telemetry (${discharge} m3/s discharge).`
+      );
+    } else {
+      handleReplayChange(replayIndex);
+    }
+  }
 
   useEffect(() => {
     if (!liveFlight) return;
@@ -495,6 +577,63 @@ export function App() {
       </header>
 
       <main id="main-content" className="mission-main has-floating-dock">
+        <section
+          className="panel"
+          style={{ marginBottom: 14 }}
+          aria-labelledby="hydrology-bar-heading"
+        >
+          <div className="panel-body" style={{ padding: "12px 16px" }}>
+            <div className="row-head" style={{ flexWrap: "wrap" }}>
+              <div>
+                <strong id="hydrology-bar-heading">
+                  {envMode === "2015-replay"
+                    ? `2015 Chennai Flood Replay · ${activeReplayPoint.date} (${activeReplayPoint.phaseLabel})`
+                    : `Live Chennai Open-Meteo Telemetry (${liveEnv?.source ?? "loading"})`}
+                </strong>
+                <p style={{ margin: "2px 0 0", fontSize: "0.84rem", color: "var(--ink-secondary)" }}>
+                  {envMode === "2015-replay"
+                    ? `${activeReplayPoint.historicalNote} ERA5 Rain: ${activeReplayPoint.era5RainMm}mm · Cloud Cover: ${activeReplayPoint.cloudCoverPct}%`
+                    : `Temp: ${liveEnv?.temperatureC ?? "--"}°C · Rain: ${liveEnv?.rainMm ?? 0}mm · Wind: ${liveEnv?.windSpeedKmh ?? "--"} km/h · Cloud: ${liveEnv?.cloudCoverPct ?? "--"}% · ${liveEnv?.recommendedSensor ?? "Optical EO"}`}
+                </p>
+              </div>
+              <div className="header-controls">
+                <button
+                  type="button"
+                  className={`btn${envMode === "2015-replay" ? " btn-primary" : ""}`}
+                  onClick={() => handleSwitchEnvMode("2015-replay")}
+                >
+                  Dec 2015 Flood Data
+                </button>
+                <button
+                  type="button"
+                  className={`btn${envMode === "live-today" ? " btn-primary" : ""}`}
+                  onClick={() => handleSwitchEnvMode("live-today")}
+                >
+                  Live Chennai API
+                </button>
+              </div>
+            </div>
+
+            {envMode === "2015-replay" && (
+              <label className="slider-control" style={{ marginTop: 10 }}>
+                <span>
+                  Replay Date (Real GloFAS / ERA5 Timeline):{" "}
+                  <strong className="mono-telemetry">
+                    {activeReplayPoint.date} · {activeReplayPoint.glofasDischargeM3s} m&sup3;/s
+                  </strong>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={CHENNAI_2015_FLOOD_TIMELINE.length - 1}
+                  value={replayIndex}
+                  onChange={(e) => handleReplayChange(Number(e.target.value))}
+                />
+              </label>
+            )}
+          </div>
+        </section>
+
         <div className="telemetry-strip">
           <div className="telemetry-cell">
             <div className="telemetry-label">Active Sector</div>
@@ -509,7 +648,15 @@ export function App() {
           <div className="telemetry-cell">
             <div className="telemetry-label">SAR Flood Inundation</div>
             <div className="telemetry-value mono-telemetry">
-              {activeScenario.sarInundationPct}%
+              {effectiveSarPct}%
+            </div>
+          </div>
+          <div className="telemetry-cell">
+            <div className="telemetry-label">
+              {envMode === "2015-replay" ? "2015 GloFAS Discharge" : "Live River Discharge"}
+            </div>
+            <div className="telemetry-value mono-telemetry">
+              {effectiveDischarge} m&sup3;/s
             </div>
           </div>
           <div className="telemetry-cell">
